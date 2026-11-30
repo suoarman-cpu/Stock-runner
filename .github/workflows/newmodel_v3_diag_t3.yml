@@ -51,7 +51,7 @@ jobs:
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
       - name: CHS 월별 점수 생성
         if: inputs.mode == 'real'
-        run: timeout 70m python -u tools/chs_score.py score
+        run: timeout 70m python -u -m tools.newmodel.diag_t3.run_chs_guarded score
       - name: 시험 3회 반복
         run: |
           set -e
@@ -61,7 +61,7 @@ jobs:
             python -m unittest tools.newmodel.diag_t3.diagnostics
           done
       - name: T3 진단
-        run: python -u tools/newmodel/diag_t3/run_diag.py --mode "${{ inputs.mode }}" --out-dir results
+        run: python -m tools.newmodel.diag_t3.run_diag --mode "${{ inputs.mode }}" --out-dir results
       - name: 비공개 저장소에 진단 결과 저장
         if: success()
         env:
