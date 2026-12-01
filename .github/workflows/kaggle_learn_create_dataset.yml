@@ -44,7 +44,12 @@ jobs:
           cd kaggle/learn_daily
           set +e
           if [ "${{ inputs.mode }}" = "diag" ]; then
-            kaggle datasets list --mine --csv >/tmp/create.log 2>&1
+            {
+              echo "== list --mine (learn-daily 줄만)"; kaggle datasets list --mine --csv | grep -E "^ref|learn-daily"
+              echo "== list -s (검색)"; kaggle datasets list -s learn-daily-input --csv
+              echo "== metadata"; mkdir -p /tmp/m; kaggle datasets metadata "${{ inputs.dataset_id }}" -p /tmp/m; cat /tmp/m/dataset-metadata.json
+              echo "== status"; kaggle datasets status "${{ inputs.dataset_id }}"
+            } >/tmp/create.log 2>&1
           else
             { kaggle datasets list --mine --csv | grep -c learn-daily; python create_private_dataset_once.py --dataset-id "${{ inputs.dataset_id }}"; } >/tmp/create.log 2>&1
           fi
