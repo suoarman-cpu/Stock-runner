@@ -140,6 +140,7 @@ jobs:
             --picks-out /tmp/learn_picks \
             --cert kstock/config/ops_cert.pem \
             --date "$TARGET" >/tmp/picks_replay.log 2>&1 || {
+              tail -n 60 /tmp/picks_replay.log
               echo '{"상태":"갱신 전","사유":"기존 C0 추천 재현 또는 지문 대조 실패"}'
               exit 1
             }
