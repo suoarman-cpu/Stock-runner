@@ -1,0 +1,82 @@
+# 자동 생성: tools/make_runner.py (원본 Stock/.github/workflows/c0_swap_test.yml) — 직접 고치지 말 것
+name: C0 교체 시험 (점수만, 업로드 없음)
+
+on:
+  workflow_dispatch: {}
+
+concurrency:
+  group: bt-cache-c0-swap-test
+  cancel-in-progress: false
+
+
+permissions:
+  contents: write
+  actions: write
+
+defaults:
+  run:
+    shell: bash --noprofile --norc -c "bash --noprofile --norc -eo pipefail {0} >> /tmp/run.log 2>&1"
+
+jobs:
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: suoarman-cpu/Stock
+          token: ${{ secrets.STOCK_TOKEN }}
+          ref: learn/c0-swap
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -q -r requirements.txt && pip install -q pykrx scipy lightgbm cryptography
+      - name: 데이터 복원
+        run: bash tools/cache_restore.sh
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+      - name: 재무 점수 만들기
+        run: python -u tools/chs_score.py score
+      - name: 마지막 거래일 확인
+        run: |
+          python3 -c "
+          import sys; sys.path[:0]=['.','tools']
+          import cnn_i5 as K
+          print(str(K.load_panel()[0][-1].date()))" | tail -1 > /tmp/lastday.txt
+          cat /tmp/lastday.txt
+      - name: C0 점수 (바뀐 코드)
+        run: python3 -I kstock/src/t3_score.py score --date "$(cat /tmp/lastday.txt)" --out /tmp/c0s
+      - name: T3 점수 (같은 코드, 설정만 T3 로)
+        run: |
+          cp -r kstock /tmp/kstock_t3
+          python3 - <<'PY'
+          import json
+          p="/tmp/kstock_t3/config/active_model.json"; c=json.load(open(p,encoding="utf-8")); b=c["되돌리기"]
+          c.update(이름=b["이름"], 파일=b["파일"]); json.dump(c,open(p,"w",encoding="utf-8"),ensure_ascii=False)
+          PY
+          python3 -I /tmp/kstock_t3/src/t3_score.py score --date "$(cat /tmp/lastday.txt)" --out /tmp/t3s
+      - name: 비교 요약 (종목코드 출력 안 함)
+        run: |
+          python3 - <<'PY'
+          import json, pandas as pd
+          a=json.load(open("/tmp/c0s/picks.json",encoding="utf-8")); b=json.load(open("/tmp/t3s/picks.json",encoding="utf-8"))
+          sa=pd.read_csv("/tmp/c0s/scores_all.csv.gz",dtype={"종목":str}); sb=pd.read_csv("/tmp/t3s/scores_all.csv.gz",dtype={"종목":str})
+          ta=set(x["종목"] for x in a["상위10"]); tb=set(x["종목"] for x in b["상위10"])
+          m=sa.merge(sb,on="종목",suffixes=("_c0","_t3"))
+          print({"기준일":a["기준일"],"C0":{"이름":a.get("모델이름"),"sha16":a["모델sha256_16"],"변수수":a["변수수"],"대상수":a["대상수"],"점수범위":[float(sa["점수"].min()),float(sa["점수"].max())],"상위10동률":a["상위10경계동률"]},
+                 "T3":{"이름":b.get("모델이름"),"sha16":b["모델sha256_16"],"변수수":b["변수수"],"대상수":b["대상수"]},
+                 "상위10_겹침수":len(ta&tb),"점수_순위상관":float(m["점수_c0"].corr(m["점수_t3"],method="spearman"))})
+          PY
+      - name: 실행 기록 저장 (비공개 저장소에만)
+        if: always()
+        shell: bash
+        run: |
+          [ -f /tmp/run.log ] || exit 0
+          mkdir -p results/logs
+          tail -n 3000 /tmp/run.log | sed -E 's/(로그인 ID: ).*/\1***/' > "results/logs/${{ github.workflow }}-${{ github.job }}${{ strategy.job-index != '' && format('-{0}', strategy.job-index) || '' }}.log"
+          git config user.name "github-actions"; git config user.email "github-actions@users.noreply.github.com"
+          git add results/logs >/dev/null 2>&1 || exit 0
+          git commit -qm "실행 기록" >/dev/null 2>&1 || exit 0
+          for i in 1 2 3 4 5; do git pull -q --rebase -X theirs --autostash origin main >/dev/null 2>&1; git push -q >/dev/null 2>&1 && break; sleep $((RANDOM % 10 + 3)); done
+          echo "기록 저장 완료"
