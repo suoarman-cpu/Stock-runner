@@ -46,7 +46,7 @@ jobs:
           if [ "${{ inputs.mode }}" = "diag" ]; then
             kaggle datasets list --mine --csv >/tmp/create.log 2>&1
           else
-            python create_private_dataset_once.py --dataset-id "${{ inputs.dataset_id }}" >/tmp/create.log 2>&1
+            { kaggle datasets list --mine --csv | grep -c learn-daily; python create_private_dataset_once.py --dataset-id "${{ inputs.dataset_id }}"; } >/tmp/create.log 2>&1
           fi
           echo $? > /tmp/create_rc
           cd ../..
