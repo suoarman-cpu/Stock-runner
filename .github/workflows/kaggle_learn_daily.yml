@@ -192,8 +192,8 @@ jobs:
             --store /tmp/learn_store \
             --date "$TARGET_DATE" \
             --work /tmp/learn_work \
-            --dataset-id "${{ vars.KAGGLE_LEARN_DATASET_ID }}" \
-            --kernel-id "${{ vars.KAGGLE_LEARN_KERNEL_ID }}" \
+            --dataset-id "${{ vars.KAGGLE_LEARN_DATASET_ID || 'suoarman/learn-daily-input' }}" \
+            --kernel-id "${{ vars.KAGGLE_LEARN_KERNEL_ID || 'suoarman/learn-daily-kernel' }}" \
             --destination /tmp/learn_store \
             --timeout-minutes 30 \
             >/tmp/learn_result.log 2>&1
