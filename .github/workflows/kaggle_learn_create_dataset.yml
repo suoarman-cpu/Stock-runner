@@ -32,7 +32,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: pip install --disable-pip-version-check kaggle==2.2.5
+      - run: pip install --disable-pip-version-check kaggle==2.2.5 pandas numpy
       - name: 비공개 데이터셋 생성 (로그는 비공개 브랜치 파일로만)
         env:
           KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
