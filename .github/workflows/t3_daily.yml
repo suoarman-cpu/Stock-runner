@@ -104,9 +104,22 @@ jobs:
           for f in /tmp/t3out/*; do [ -f "$f" ] || continue; b=$(basename "$f"); grep -qx "$b" /tmp/existing.txt && continue; gh release upload t3-daily "$f" -R suoarman-cpu/Stock; done
         env:
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+      - name: 학습용 평문 추천 목록을 비공개 Release 에만 보관 (실패해도 추천은 영향 없음)
+        continue-on-error: true
+        run: |
+          S=$(ls /tmp/t3out/status_*.json | head -1); [ -n "$S" ] || exit 0
+          python3 -c "import json,sys;sys.exit(0 if json.load(open('$S',encoding='utf-8'))['상태']=='정상' else 3)" || exit 0
+          D8=$(basename "$S" .json | sed 's/status_//')
+          SRC="/tmp/t3out/_run/plain/live_$D8/picks.json"; [ -f "$SRC" ] || exit 0
+          mkdir -p /tmp/picks_keep; cp "$SRC" "/tmp/picks_keep/picks_plain_$D8.json"
+          gh api repos/suoarman-cpu/Stock/releases/tags/learn-daily-store >/dev/null 2>&1 || gh release create learn-daily-store -R suoarman-cpu/Stock -t learn-daily-store -n "학습 저장소 (비공개)"
+          gh api repos/suoarman-cpu/Stock/releases/tags/learn-daily-store --jq '.assets[].name' | grep -qx "picks_plain_$D8.json" && exit 0
+          gh release upload learn-daily-store "/tmp/picks_keep/picks_plain_$D8.json" -R suoarman-cpu/Stock
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
       - name: 임시 폴더 삭제
         if: always()
-        run: rm -rf /tmp/t3out /tmp/existing.txt kstock/work
+        run: rm -rf /tmp/t3out /tmp/existing.txt /tmp/picks_keep kstock/work
       - name: 실행 기록 저장 (비공개 저장소에만)
         if: always()
         shell: bash

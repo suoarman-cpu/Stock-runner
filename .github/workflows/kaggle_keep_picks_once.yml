@@ -1,0 +1,71 @@
+# 자동 생성: tools/make_runner.py (원본 Stock/.github/workflows/kaggle_keep_picks_once.yml) — 직접 고치지 말 것
+name: 최신일 추천 목록 한 번 더 계산해 비공개 보관 (수동 1회)
+
+on:
+  workflow_dispatch:
+    inputs:
+      day:
+        description: "추천 기준일 YYYYMMDD (가장 최근 거래일만 가능)"
+        required: true
+        default: "20261201"
+
+
+permissions:
+  contents: write
+  actions: write
+
+defaults:
+
+  run:
+    shell: bash --noprofile --norc -c "bash --noprofile --norc -eo pipefail {0} >> /tmp/run.log 2>&1"
+
+jobs:
+
+  keep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: suoarman-cpu/Stock
+          token: ${{ secrets.STOCK_TOKEN }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install --disable-pip-version-check -r requirements.txt && python -m pip install --disable-pip-version-check scipy lightgbm cryptography pytest
+      - name: 데이터 복원
+        run: bash tools/cache_restore.sh
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+      - name: 재무 점수 만들기
+        run: python -u tools/chs_score.py score
+      - name: 기존 C0 상태 파일 회수
+        run: |
+          mkdir -p /tmp/c0status
+          gh release download t3-daily -R suoarman-cpu/Stock --pattern 'status_*.json' --dir /tmp/c0status
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+      - name: 재계산 후 지문이 일치할 때만 보관
+        run: |
+          ln -sfn .. kstock/work
+          python kaggle/learn_daily/keep_picks_once.py --repo-root . --status-dir /tmp/c0status --cert kstock/config/ops_cert.pem --day "${{ inputs.day }}" --out "/tmp/picks_keep/picks_plain_${{ inputs.day }}.json" > /tmp/keep.log 2>&1 || { cat /tmp/keep.log; exit 1; }
+          cat /tmp/keep.log
+          gh api repos/suoarman-cpu/Stock/releases/tags/learn-daily-store >/dev/null 2>&1 || gh release create learn-daily-store -R suoarman-cpu/Stock -t learn-daily-store -n "학습 저장소 (비공개)"
+          gh release upload learn-daily-store "/tmp/picks_keep/picks_plain_${{ inputs.day }}.json" -R suoarman-cpu/Stock
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+      - name: 임시 폴더 삭제
+        if: always()
+        run: rm -rf /tmp/picks_keep /tmp/c0status kstock/work kaggle/learn_daily/_private_replay
+      - name: 실행 기록 저장 (비공개 저장소에만)
+        if: always()
+        shell: bash
+        run: |
+          [ -f /tmp/run.log ] || exit 0
+          mkdir -p results/logs
+          tail -n 3000 /tmp/run.log | sed -E 's/(로그인 ID: ).*/\1***/' > "results/logs/${{ github.workflow }}-${{ github.job }}${{ strategy.job-index != '' && format('-{0}', strategy.job-index) || '' }}.log"
+          git config user.name "github-actions"; git config user.email "github-actions@users.noreply.github.com"
+          git add results/logs >/dev/null 2>&1 || exit 0
+          git commit -qm "실행 기록" >/dev/null 2>&1 || exit 0
+          for i in 1 2 3 4 5; do git pull -q --rebase -X theirs --autostash origin main >/dev/null 2>&1; git push -q >/dev/null 2>&1 && break; sleep $((RANDOM % 10 + 3)); done
+          echo "기록 저장 완료"
