@@ -4,6 +4,10 @@ name: 카글 학습 비공개 데이터셋 최초 생성 (수동 1회)
 on:
   workflow_dispatch:
     inputs:
+      mode:
+        description: "diag=내 데이터셋 목록 조회만 / create=생성"
+        required: true
+        default: "diag"
       dataset_id:
         description: "카글 데이터셋 ID (사용자명/이름)"
         required: true
@@ -39,11 +43,21 @@ jobs:
         run: |
           cd kaggle/learn_daily
           set +e
-          python create_private_dataset_once.py --dataset-id "${{ inputs.dataset_id }}" >/tmp/create.log 2>&1
+          if [ "${{ inputs.mode }}" = "diag" ]; then
+            kaggle datasets list --mine --csv >/tmp/create.log 2>&1
+          else
+            python -c "import traceback,sys,create_private_dataset_once as m
+try:
+    sys.exit(m.main(['--dataset-id','${{ inputs.dataset_id }}']))
+except SystemExit:
+    raise
+except BaseException:
+    traceback.print_exc(); sys.exit(2)" >/tmp/create.log 2>&1
+          fi
           echo $? > /tmp/create_rc
           cd ../..
           mkdir -p results/logs
-          sed "s|$KAGGLE_API_TOKEN|***|g" /tmp/create.log | tail -60 > results/logs/kaggle_create.log
+          sed "s|$KAGGLE_API_TOKEN|***|g" /tmp/create.log | tail -80 > results/logs/kaggle_create.log
           exit 0
       - name: 결과 파일을 비공개 브랜치에 저장
         run: |
