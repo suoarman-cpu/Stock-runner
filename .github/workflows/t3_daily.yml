@@ -1,5 +1,5 @@
 # 자동 생성: tools/make_runner.py (원본 Stock/.github/workflows/t3_daily.yml) — 직접 고치지 말 것
-name: T3 매일 추천 (암호문만 올림)
+name: C0 매일 추천 (암호문만 올림)
 
 on:
   workflow_dispatch: {}
@@ -78,7 +78,7 @@ jobs:
           gh api repos/suoarman-cpu/Stock/releases/tags/t3-daily --jq '.assets[].name' > /tmp/existing.txt || : > /tmp/existing.txt
         env:
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
-      - name: T3 추천과 암호화 (평문은 임시 폴더에만 두고 끝나면 삭제)
+      - name: C0 추천과 암호화 (평문은 임시 폴더에만 두고 끝나면 삭제)
         run: |
           ln -sfn .. kstock/work
           mkdir -p /tmp/t3out
@@ -92,7 +92,7 @@ jobs:
           if CUR=$(gh api "$P" --jq .content 2>/dev/null); then
             [ "$(echo "$CUR" | base64 -d | tr -d '\n ')" = "$H" ] || { echo "기존 인증값이 다름 — 중단"; exit 1; }
           else
-            gh api -X PUT "$P" -f message="T3 인증값" -f content="$(printf '%s' "$H" | base64 -w0)" > /dev/null
+            gh api -X PUT "$P" -f message="C0 인증값" -f content="$(printf '%s' "$H" | base64 -w0)" > /dev/null
           fi
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
