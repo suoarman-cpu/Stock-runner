@@ -22,7 +22,7 @@ jobs:
         with:
           repository: suoarman-cpu/Stock
           token: ${{ secrets.STOCK_TOKEN }}
-          ref: feat/kaggle-learn-daily
+          ref: main
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
