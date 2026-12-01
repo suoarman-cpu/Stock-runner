@@ -62,13 +62,6 @@ jobs:
             exit 1
           }
 
-      - name: C0 점수 입력 준비
-        run: |
-          python tools/chs_score.py score >/tmp/score.log 2>&1 || {
-            echo '{"상태":"갱신 전","사유":"점수 입력 준비 실패"}'
-            exit 1
-          }
-
       - name: 기존 C0 상태 파일 회수
         env:
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
@@ -116,7 +109,7 @@ jobs:
           PY
           fi
 
-      - name: 목표일 확인 및 기존 추천 재현
+      - name: 목표일 확인 및 보관된 추천 목록 대조
         run: |
           ln -sfn .. kstock/work
           TARGET=$(python - <<'PY'
@@ -138,10 +131,10 @@ jobs:
             --status-dir /tmp/c0status \
             --calendar-out /tmp/learn_calendar.csv \
             --picks-out /tmp/learn_picks \
-            --cert kstock/config/ops_cert.pem \
+            --plain-dir /tmp/learn_assets \
             --date "$TARGET" >/tmp/picks_replay.log 2>&1 || {
               tail -n 60 /tmp/picks_replay.log
-              echo '{"상태":"갱신 전","사유":"기존 C0 추천 재현 또는 지문 대조 실패"}'
+              echo '{"상태":"갱신 전","사유":"보관된 추천 목록 없음 또는 지문 대조 실패"}'
               exit 1
             }
 
