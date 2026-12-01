@@ -64,10 +64,17 @@ jobs:
           sa=pd.read_csv("/tmp/c0s/scores_all.csv.gz",dtype={"종목":str}); sb=pd.read_csv("/tmp/t3s/scores_all.csv.gz",dtype={"종목":str})
           ta=set(x["종목"] for x in a["상위10"]); tb=set(x["종목"] for x in b["상위10"])
           m=sa.merge(sb,on="종목",suffixes=("_c0","_t3"))
-          print({"기준일":a["기준일"],"C0":{"이름":a.get("모델이름"),"sha16":a["모델sha256_16"],"변수수":a["변수수"],"대상수":a["대상수"],"점수범위":[float(sa["점수"].min()),float(sa["점수"].max())],"상위10동률":a["상위10경계동률"]},
+          out={"기준일":a["기준일"],"C0":{"이름":a.get("모델이름"),"sha16":a["모델sha256_16"],"변수수":a["변수수"],"대상수":a["대상수"],"점수범위":[float(sa["점수"].min()),float(sa["점수"].max())],"상위10동률":a["상위10경계동률"]},
                  "T3":{"이름":b.get("모델이름"),"sha16":b["모델sha256_16"],"변수수":b["변수수"],"대상수":b["대상수"]},
-                 "상위10_겹침수":len(ta&tb),"점수_순위상관":float(m["점수_c0"].corr(m["점수_t3"],method="spearman"))})
+                 "상위10_겹침수":len(ta&tb),"점수_순위상관":float(m["점수_c0"].corr(m["점수_t3"],method="spearman"))}
+          import os; os.makedirs("results",exist_ok=True); json.dump(out,open("results/c0_swap_check.json","w",encoding="utf-8"),ensure_ascii=False,indent=1)
           PY
+      - name: 요약 저장 (종목코드 없음, 비공개 저장소)
+        run: |
+          git config user.name "github-actions[bot]"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add results/c0_swap_check.json
+          git commit -m "chore: C0 교체 시험 요약(종목코드 없음)"
+          git push origin HEAD:learn/c0-swap
       - name: 실행 기록 저장 (비공개 저장소에만)
         if: always()
         shell: bash
