@@ -46,13 +46,7 @@ jobs:
           if [ "${{ inputs.mode }}" = "diag" ]; then
             kaggle datasets list --mine --csv >/tmp/create.log 2>&1
           else
-            python -c "import traceback,sys,create_private_dataset_once as m
-try:
-    sys.exit(m.main(['--dataset-id','${{ inputs.dataset_id }}']))
-except SystemExit:
-    raise
-except BaseException:
-    traceback.print_exc(); sys.exit(2)" >/tmp/create.log 2>&1
+            python create_private_dataset_once.py --dataset-id "${{ inputs.dataset_id }}" >/tmp/create.log 2>&1
           fi
           echo $? > /tmp/create_rc
           cd ../..
