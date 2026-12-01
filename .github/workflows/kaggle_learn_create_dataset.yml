@@ -33,13 +33,27 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install --disable-pip-version-check kaggle==2.2.5
-      - name: 비공개 데이터셋 생성
+      - name: 비공개 데이터셋 생성 (로그는 비공개 브랜치 파일로만)
         env:
           KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
         run: |
           cd kaggle/learn_daily
-          python create_private_dataset_once.py --dataset-id "${{ inputs.dataset_id }}" >/tmp/create.log 2>&1 || { echo "생성 실패. 상세 정보는 공개 출력에 포함하지 않음"; exit 1; }
-          echo "생성 완료"
+          set +e
+          python create_private_dataset_once.py --dataset-id "${{ inputs.dataset_id }}" >/tmp/create.log 2>&1
+          echo $? > /tmp/create_rc
+          cd ../..
+          mkdir -p results/logs
+          sed "s|$KAGGLE_API_TOKEN|***|g" /tmp/create.log | tail -60 > results/logs/kaggle_create.log
+          exit 0
+      - name: 결과 파일을 비공개 브랜치에 저장
+        run: |
+          git config user.name "github-actions"; git config user.email "github-actions@users.noreply.github.com"
+          git add -f results/logs/kaggle_create.log
+          git commit -qm "카글 데이터셋 생성 결과 기록"
+          git push -q origin HEAD:feat/kaggle-learn-daily
+      - name: 결과 반영
+        run: |
+          if [ "$(cat /tmp/create_rc)" = "0" ]; then echo "생성 완료"; else echo "생성 실패. 상세 정보는 공개 출력에 포함하지 않음"; exit 1; fi
       - name: 실행 기록 저장 (비공개 저장소에만)
         if: always()
         shell: bash
