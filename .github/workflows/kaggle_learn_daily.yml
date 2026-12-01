@@ -1,0 +1,274 @@
+# 자동 생성: tools/make_runner.py (원본 Stock/.github/workflows/kaggle_learn_daily.yml) — 직접 고치지 말 것
+name: Kaggle 매일 학습 갱신
+
+on:
+  workflow_run:
+    workflows: ["C0 매일 추천 (암호문만 올림)"]
+    types: [completed]
+    branches: [main]
+
+  workflow_dispatch:
+    inputs:
+      code_ref:
+        description: "가져올 Stock 브랜치 (첫 실행은 feat/kaggle-learn-daily)"
+        required: false
+        default: "main"
+
+
+concurrency:
+  group: kaggle-learn-daily
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  actions: write
+
+defaults:
+
+  run:
+    shell: bash --noprofile --norc -c "bash --noprofile --norc -eo pipefail {0} >> /tmp/run.log 2>&1"
+
+jobs:
+
+  learn:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: 비공개 Stock main 체크아웃
+        uses: actions/checkout@v4
+        with:
+          repository: suoarman-cpu/Stock
+          token: ${{ secrets.STOCK_TOKEN }}
+          ref: ${{ inputs.code_ref || 'main' }}
+
+      - name: Python 설정
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: 의존성 설치
+        run: |
+          python -m pip install --disable-pip-version-check -r requirements.txt
+          python -m pip install --disable-pip-version-check kaggle==2.2.5 pytest
+
+      - name: 기존 일봉 캐시 복원
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+        run: |
+          bash tools/cache_restore.sh >/tmp/cache_restore.log 2>&1 || {
+            echo '{"상태":"갱신 전","사유":"일봉 캐시 복원 실패"}'
+            exit 1
+          }
+
+      - name: C0 점수 입력 준비
+        run: |
+          python tools/chs_score.py score >/tmp/score.log 2>&1 || {
+            echo '{"상태":"갱신 전","사유":"점수 입력 준비 실패"}'
+            exit 1
+          }
+
+      - name: 기존 C0 상태 파일 회수
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+        run: |
+          mkdir -p /tmp/c0status
+          gh release download t3-daily \
+            -R suoarman-cpu/Stock \
+            --pattern 'status_*.json' \
+            --dir /tmp/c0status >/tmp/status_download.log 2>&1 || {
+              echo '{"상태":"갱신 전","사유":"기존 C0 상태 파일 회수 실패"}'
+              exit 1
+            }
+
+      - name: 이전 학습 저장소 회수
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+        run: |
+          mkdir -p /tmp/learn_assets /tmp/learn_store/days /tmp/learn_store/status
+          if gh release view learn-daily-store -R suoarman-cpu/Stock >/dev/null 2>&1; then
+            gh release download learn-daily-store \
+              -R suoarman-cpu/Stock \
+              --dir /tmp/learn_assets >/tmp/store_download.log 2>&1
+            python - <<'PY'
+          import pathlib, re, shutil
+          src = pathlib.Path("/tmp/learn_assets")
+          dst = pathlib.Path("/tmp/learn_store")
+          for p in src.iterdir():
+              m = re.fullmatch(r"learn_(\d{8})_(records|cases)\.pkl", p.name)
+              if m:
+                  d, kind = m.groups()
+                  folder = dst / "days" / d
+                  folder.mkdir(parents=True, exist_ok=True)
+                  shutil.copy2(p, folder / f"{kind}.pkl")
+                  continue
+              m = re.fullmatch(r"learn_(\d{8})_summary\.json", p.name)
+              if m:
+                  d = m.group(1)
+                  folder = dst / "days" / d
+                  folder.mkdir(parents=True, exist_ok=True)
+                  shutil.copy2(p, folder / "summary.json")
+                  continue
+              m = re.fullmatch(r"learn_status_(\d{8})\.json", p.name)
+              if m:
+                  shutil.copy2(p, dst / "status" / p.name)
+          PY
+          fi
+
+      - name: 목표일 확인 및 기존 추천 재현
+        run: |
+          ln -sfn .. kstock/work
+          TARGET=$(python - <<'PY'
+          import glob, pandas as pd
+          D = {}
+          for f in sorted(glob.glob("data/bt_cache/v2/daily_*.pkl")):
+              D.update(pd.read_pickle(f))
+          good = [str(k).replace("-", "")[:8] for k,v in D.items() if v is not None]
+          if not good:
+              raise SystemExit(2)
+          print(max(good))
+          PY
+          )
+          echo "TARGET_DATE=$TARGET" >> "$GITHUB_ENV"
+          python kaggle/learn_daily/extract_picks.py \
+            --repo-root . \
+            --daily-dir data/bt_cache/v2 \
+            --store /tmp/learn_store \
+            --status-dir /tmp/c0status \
+            --calendar-out /tmp/learn_calendar.csv \
+            --picks-out /tmp/learn_picks \
+            --cert kstock/config/ops_cert.pem \
+            --date "$TARGET" >/tmp/picks_replay.log 2>&1 || {
+              echo '{"상태":"갱신 전","사유":"기존 C0 추천 재현 또는 지문 대조 실패"}'
+              exit 1
+            }
+
+      - name: 가짜 자료 시험
+        run: |
+          python - <<'PY'
+          import pytest
+
+          class SafeFailureReporter:
+              def __init__(self):
+                  self.failed = []
+
+              def pytest_runtest_logreport(self, report):
+                  if report.when == "call" and report.failed:
+                      filename, lineno, test_name = report.location
+                      self.failed.append(
+                          f"{filename}:{lineno + 1}:{test_name}"
+                      )
+
+          reporter = SafeFailureReporter()
+          result = pytest.main(
+              [
+                  "-q",
+                  "-rN",
+                  "--tb=no",
+                  "kaggle/learn_daily/tests",
+              ],
+              plugins=[reporter],
+          )
+
+          if reporter.failed:
+              for item in reporter.failed:
+                  print(item)
+              raise SystemExit(1)
+
+          if result != pytest.ExitCode.OK:
+              print("시험 실패: 실패 시험 위치를 특정할 수 없음")
+              raise SystemExit(1)
+
+          print("가짜 자료 시험: 전체 통과")
+          PY
+
+      - name: Kaggle 학습 제출·회수
+        id: learn
+        timeout-minutes: 65
+        continue-on-error: true
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+        run: |
+          python kaggle/learn_daily/run_and_fetch.py \
+            --repo-root . \
+            --daily-dir data/bt_cache/v2 \
+            --calendar /tmp/learn_calendar.csv \
+            --picks-dir /tmp/learn_picks \
+            --store /tmp/learn_store \
+            --date "$TARGET_DATE" \
+            --work /tmp/learn_work \
+            --dataset-id "${{ vars.KAGGLE_LEARN_DATASET_ID }}" \
+            --kernel-id "${{ vars.KAGGLE_LEARN_KERNEL_ID }}" \
+            --destination /tmp/learn_store \
+            --timeout-minutes 30 \
+            >/tmp/learn_result.log 2>&1
+          cat /tmp/learn_result.log
+
+      - name: Kaggle 단계 실패·시간 초과 결과 처리
+        if: always() && steps.learn.outcome != 'success'
+        run: |
+          echo '{"상태":"갱신 전","사유":"Kaggle 단계 실패 또는 시간 제한 초과"}'
+
+      - name: 완료된 날짜만 비공개 Stock Release에 추가
+        if: steps.learn.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+        run: |
+          grep -q '"상태": "완료"' /tmp/learn_result.log || {
+            echo '{"상태":"갱신 전","사유":"Kaggle 완료 결과 확인 안 됨"}'
+            exit 0
+          }
+          gh release view learn-daily-store -R suoarman-cpu/Stock >/dev/null 2>&1 || \
+            gh release create learn-daily-store \
+              -R suoarman-cpu/Stock \
+              --title "비공개 학습 저장소" \
+              --notes "날짜별 학습 기록. 종목 정보 포함, 비공개 저장 전용."
+          mkdir -p /tmp/new_assets
+          python - <<'PY'
+          import pathlib, shutil
+          src = pathlib.Path("/tmp/learn_store")
+          dst = pathlib.Path("/tmp/new_assets")
+          for day in sorted((src / "days").iterdir()):
+              if not day.is_dir() or not day.name.isdigit():
+                  continue
+              for kind in ("records", "cases", "summary"):
+                  p = day / (kind + (".pkl" if kind != "summary" else ".json"))
+                  if p.is_file():
+                      shutil.copy2(p, dst / f"learn_{day.name}_{kind}{p.suffix}")
+          for p in (src / "status").glob("learn_status_*.json"):
+              shutil.copy2(p, dst / p.name)
+          PY
+          gh release view learn-daily-store -R suoarman-cpu/Stock \
+            --json assets --jq '.assets[].name' >/tmp/existing_learn_assets.txt
+          for f in /tmp/new_assets/*; do
+            [ -f "$f" ] || continue
+            b=$(basename "$f")
+            grep -Fxq "$b" /tmp/existing_learn_assets.txt && continue
+            gh release upload learn-daily-store "$f" \
+              -R suoarman-cpu/Stock >/dev/null
+          done
+
+      - name: 임시 평문·캐시 정리
+        if: always()
+        run: |
+          rm -rf /tmp/c0status /tmp/learn_assets /tmp/learn_store \
+                 /tmp/learn_picks /tmp/learn_work /tmp/new_assets \
+                 /tmp/learn_result.log /tmp/picks_replay.log \
+                 /tmp/score.log /tmp/cache_restore.log \
+                 /tmp/status_download.log /tmp/store_download.log \
+                 /tmp/existing_learn_assets.txt \
+                 /tmp/learn_tests.log \
+                 kstock/work
+      - name: 실행 기록 저장 (비공개 저장소에만)
+        if: always()
+        shell: bash
+        run: |
+          [ -f /tmp/run.log ] || exit 0
+          mkdir -p results/logs
+          tail -n 3000 /tmp/run.log | sed -E 's/(로그인 ID: ).*/\1***/' > "results/logs/${{ github.workflow }}-${{ github.job }}${{ strategy.job-index != '' && format('-{0}', strategy.job-index) || '' }}.log"
+          git config user.name "github-actions"; git config user.email "github-actions@users.noreply.github.com"
+          git add results/logs >/dev/null 2>&1 || exit 0
+          git commit -qm "실행 기록" >/dev/null 2>&1 || exit 0
+          for i in 1 2 3 4 5; do git pull -q --rebase -X theirs --autostash origin main >/dev/null 2>&1; git push -q >/dev/null 2>&1 && break; sleep $((RANDOM % 10 + 3)); done
+          echo "기록 저장 완료"
