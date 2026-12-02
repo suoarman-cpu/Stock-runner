@@ -27,7 +27,7 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install -U pandas numpy pytest cryptography
-      - run: python -m pytest kstock/tests/test_learn_record.py -q -W ignore
+      - run: python -m pytest kstock/tests/test_learn_record.py kstock/tests/test_task_a_morning.py -q -W ignore
       - name: 실행 기록 저장 (비공개 저장소에만)
         if: always()
         shell: bash
