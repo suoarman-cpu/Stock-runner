@@ -3,12 +3,18 @@ name: 모델 A 결과 파일 가져오기 (일회용)
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - codex-test/20261204-merged
+    paths:
+      - .github/workflows/fetch_model_a_artifact.yml
 
 
 permissions:
   contents: read
 
 defaults:
+
   run:
     shell: bash --noprofile --norc -c "bash --noprofile --norc -eo pipefail {0} >> /tmp/run.log 2>&1"
 
