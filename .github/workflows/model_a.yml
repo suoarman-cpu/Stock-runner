@@ -33,6 +33,7 @@ jobs:
       - name: 데이터 복원
         run: bash tools/cache_restore.sh
         env:
+          CACHE_REPOSITORY: suoarman-cpu/Stock
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
       - name: 주가 받기 (주가만 — 성공해야 다음 단계로)
         run: timeout 60m python -u tools/collect_v2.py
@@ -46,6 +47,7 @@ jobs:
       - name: 주가 저장 (위 단계가 성공했을 때만 실행됨)
         run: bash tools/cache_save.sh
         env:
+          CACHE_REPOSITORY: suoarman-cpu/Stock
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
       - name: 올해 재무 다시 받기 (실패해도 위에서 저장한 주가는 그대로)
         id: fin
