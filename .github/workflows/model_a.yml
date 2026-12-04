@@ -25,7 +25,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: suoarman-cpu/Stock
-          ref: ${{ github.ref_name }}
           token: ${{ secrets.STOCK_TOKEN }}
       - uses: actions/setup-python@v5
         with:
@@ -76,28 +75,24 @@ jobs:
           KRX_ID: ${{ secrets.KRX_ID }}
           KRX_PW: ${{ secrets.KRX_PW }}
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
-      - name: 신호판 JSON에 모형 A 결과 병합
-        if: steps.fin.outcome == 'success'
-        run: python -u tools/model_a_merge.py
       - name: 결과 저장
         if: always()
         run: |
           set -euo pipefail
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
-          for path in results/model_a_today.json results/model_a_picks.csv results/dashboard.json results/forward results/collect_v2_daily_price.txt results/collect_v2_daily_fin.txt; do
+          for path in results/model_a_today.json results/model_a_picks.csv results/forward results/collect_v2_daily_price.txt results/collect_v2_daily_fin.txt; do
             if [ -e "$path" ]; then git add -A -- "$path"; fi
           done
           if git diff --cached --quiet; then echo "저장할 결과 변경 없음"; exit 0; fi
           git commit -m "모형 A 매일 추천"
           pushed=false
           for i in 1 2 3 4 5 6; do
-            target_branch="${GITHUB_REF_NAME:?브랜치를 확인할 수 없음}"
-            if git pull --rebase origin "$target_branch" && git push origin "HEAD:$target_branch"; then pushed=true; break; fi
+            if git pull --rebase origin main && git push origin HEAD:main; then pushed=true; break; fi
             git rebase --abort >/dev/null 2>&1 || true
             sleep $((RANDOM % 20 + 5))
           done
-          if [ "$pushed" != true ]; then echo "6회 재시도 후 후보 브랜치 결과 저장 실패 — 충돌은 자동 덮어쓰지 않음"; exit 1; fi
+          if [ "$pushed" != true ]; then echo "6회 재시도 후 결과 저장 실패 — 충돌은 자동 덮어쓰지 않음"; exit 1; fi
       - name: 실행 기록 저장 (비공개 저장소에만)
         if: always()
         shell: bash
