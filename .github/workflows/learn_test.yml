@@ -3,6 +3,9 @@ name: GPT 변경 후보 시험 (임시)
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - codex-test/20261204-candidate
 
 permissions:
   contents: read
