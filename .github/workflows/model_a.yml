@@ -63,6 +63,7 @@ jobs:
         if: steps.fin.outcome == 'success'
         run: bash tools/cache_save.sh
         env:
+          CACHE_REPOSITORY: suoarman-cpu/Stock
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
       - name: 재무 점수 만들기
         if: steps.fin.outcome == 'success'
