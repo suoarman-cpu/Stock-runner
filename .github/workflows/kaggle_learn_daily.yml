@@ -119,9 +119,17 @@ jobs:
                   folder.mkdir(parents=True, exist_ok=True)
                   shutil.copy2(p, folder / "summary.json")
                   continue
+              # 종목별 조건 학습 버전 파일은 모두 복원
+              if re.fullmatch(r"learn_cond_V\d+\.\d+_\d{8}\.pkl", p.name):
+                  (dst / "cond").mkdir(parents=True, exist_ok=True)
+                  shutil.copy2(p, dst / "cond" / p.name[len("learn_"):])
               m = re.fullmatch(r"learn_status_(\d{8})\.json", p.name)
               if m:
                   shutil.copy2(p, dst / "status" / p.name)
+          states = sorted(src.glob("learn_cond_state_*.pkl"))
+          if states:
+              (dst / "cond").mkdir(parents=True, exist_ok=True)
+              shutil.copy2(states[-1], dst / "cond" / "cond_state.pkl")
           PY
             fi
           fi
@@ -255,8 +263,10 @@ jobs:
                   p = day / (kind + (".pkl" if kind != "summary" else ".json"))
                   if p.is_file():
                       shutil.copy2(p, dst / f"learn_{day.name}_{kind}{p.suffix}")
-          for p in (src / "status").glob("learn_status_*.json"):
+          for p in list((src / "status").glob("learn_status_*.json")) + list((src / "status").glob("learn_tables_*.json")):
               shutil.copy2(p, dst / p.name)
+          for p in sorted((src / "cond").glob("cond_*.pkl")) if (src / "cond").is_dir() else []:
+              shutil.copy2(p, dst / f"learn_{p.name}")
           PY
           gh release view learn-daily-store -R suoarman-cpu/Stock \
             --json assets --jq '.assets[].name' >/tmp/existing_learn_assets.txt
