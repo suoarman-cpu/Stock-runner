@@ -1,5 +1,5 @@
 # 자동 생성: tools/make_runner.py (원본 Stock/.github/workflows/learn_test.yml) — 직접 고치지 말 것
-name: 학습 기록 코드 시험 (가짜 자료만)
+name: GPT 변경 후보 시험 (임시)
 
 on:
   workflow_dispatch:
@@ -16,18 +16,25 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
           repository: suoarman-cpu/Stock
           token: ${{ secrets.STOCK_TOKEN }}
-          ref: main
+          ref: codex-test/20261204-candidate
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: pip install -U pandas numpy pytest cryptography
-      - run: python -m pytest kstock/tests/test_learn_record.py kstock/tests/test_task_a_morning.py kstock/tests/test_learn_tables.py -q -W ignore
+      - run: pip install -U pandas numpy pytest cryptography requests pyyaml
+      - name: 변경 후보 시험
+        run: |
+          mkdir -p results/logs
+          set +e
+          python -m pytest kstock/tests -q -W ignore -rf --tb=short > results/logs/gpt_candidate_pytest.log 2>&1
+          rc=$?
+          printf 'pytest_exit_code=%s\n' "$rc" > results/logs/gpt_candidate_pytest_status.txt
+          exit "$rc"
       - name: 실행 기록 저장 (비공개 저장소에만)
         if: always()
         shell: bash
@@ -40,3 +47,4 @@ jobs:
           git commit -qm "실행 기록" >/dev/null 2>&1 || exit 0
           for i in 1 2 3 4 5; do git pull -q --rebase -X theirs --autostash origin main >/dev/null 2>&1; git push -q >/dev/null 2>&1 && break; sleep $((RANDOM % 10 + 3)); done
           echo "기록 저장 완료"
+
