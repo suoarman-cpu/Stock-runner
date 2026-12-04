@@ -37,6 +37,7 @@ jobs:
           exit "$rc"
       - name: 시험 결과 출력
         if: always()
+        shell: bash
         run: |
           cat results/logs/gpt_candidate_pytest.log || true
           cat results/logs/gpt_candidate_pytest_status.txt || true
