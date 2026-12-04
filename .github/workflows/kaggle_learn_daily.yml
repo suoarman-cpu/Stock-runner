@@ -203,6 +203,7 @@ jobs:
         if: always() && steps.learn.outcome != 'success'
         run: |
           echo '{"상태":"갱신 전","사유":"Kaggle 단계 실패 또는 시간 제한 초과"}'
+          exit 1
 
       - name: 완료된 날짜만 비공개 Stock Release에 추가
         if: steps.learn.outcome == 'success'
