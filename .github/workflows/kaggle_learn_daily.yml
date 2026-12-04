@@ -196,8 +196,9 @@ jobs:
             --kernel-id "${{ vars.KAGGLE_LEARN_KERNEL_ID || 'suoarman/learn-daily-kernel' }}" \
             --destination /tmp/learn_store \
             --timeout-minutes 30 \
-            >/tmp/learn_result.log 2>&1
-          cat /tmp/learn_result.log
+            >/tmp/learn_result.log 2>&1 && rc=0 || rc=$?
+          cat /tmp/learn_result.log      # 실패 종료 코드(D-04)여도 진단 출력은 남긴다
+          exit $rc
 
       - name: Kaggle 단계 실패·시간 초과 결과 처리
         if: always() && steps.learn.outcome != 'success'
