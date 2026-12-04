@@ -34,6 +34,7 @@ jobs:
         with:
           name: candidate-model-a-output
           run-id: 47293960230
+          repository: suoarman-cpu/Stock
           github-token: ${{ secrets.STOCK_TOKEN }}
           path: /tmp/ma_out
       - name: 검사 후 후보 브랜치에 보관 (개별 종목은 출력하지 않음)
