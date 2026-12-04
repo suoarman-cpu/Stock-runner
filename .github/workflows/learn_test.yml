@@ -1,14 +1,24 @@
 # 자동 생성: tools/make_runner.py (원본 Stock/.github/workflows/learn_test.yml) — 직접 고치지 말 것
-name: 학습 기록 코드 시험 (가짜 자료만)
+name: GPT 변경 후보 시험 (임시)
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - codex-test/20261204-candidate
+      - codex-test/20261204-c0-fixes
+    paths:
+      - kstock/**
+      - tools/**
+      - .github/workflows/learn_test.yml
+
 
 permissions:
-  contents: write
-  actions: write
+  contents: read
+  artifact-metadata: write
 
 defaults:
+
   run:
     shell: bash --noprofile --norc -c "bash --noprofile --norc -eo pipefail {0} >> /tmp/run.log 2>&1"
 
@@ -16,27 +26,58 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
           repository: suoarman-cpu/Stock
           token: ${{ secrets.STOCK_TOKEN }}
-          ref: main
+          ref: ${{ github.ref_name }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: pip install -U pandas numpy pytest cryptography
-      - run: python -m pytest kstock/tests/test_learn_record.py kstock/tests/test_task_a_morning.py kstock/tests/test_learn_tables.py -q -W ignore
-      - name: 실행 기록 저장 (비공개 저장소에만)
+      - run: pip install -U pandas numpy pytest cryptography requests pyyaml
+      - name: 변경 후보 시험
+        run: |
+          mkdir -p results/logs
+          set +e
+          python -m pytest kstock/tests -q -W ignore -rf --tb=short > results/logs/gpt_candidate_pytest.log 2>&1
+          rc=$?
+          printf 'pytest_exit_code=%s\n' "$rc" > results/logs/gpt_candidate_pytest_status.txt
+          exit "$rc"
+      - name: 시험 결과 출력
         if: always()
         shell: bash
         run: |
-          [ -f /tmp/run.log ] || exit 0
+          cat results/logs/gpt_candidate_pytest.log || true
+          cat results/logs/gpt_candidate_pytest_status.txt || true
+      - name: 시험 결과 보관
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpt-candidate-pytest
+          path: results/logs/gpt_candidate_pytest.*
+          if-no-files-found: warn
+      - name: 실행 기록 저장 (비공개 저장소에만)
+        if: always()
+        shell: bash
+        env:
+          STOCK_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+        run: |
+          set -euo pipefail
+          [ -f /tmp/run.log ] || { echo "실행 로그 없음"; exit 0; }
           mkdir -p results/logs
-          tail -n 3000 /tmp/run.log | sed -E 's/(로그인 ID: ).*/\1***/' > "results/logs/${{ github.workflow }}-${{ github.job }}${{ strategy.job-index != '' && format('-{0}', strategy.job-index) || '' }}.log"
-          git config user.name "github-actions"; git config user.email "github-actions@users.noreply.github.com"
-          git add results/logs >/dev/null 2>&1 || exit 0
-          git commit -qm "실행 기록" >/dev/null 2>&1 || exit 0
-          for i in 1 2 3 4 5; do git pull -q --rebase -X theirs --autostash origin main >/dev/null 2>&1; git push -q >/dev/null 2>&1 && break; sleep $((RANDOM % 10 + 3)); done
-          echo "기록 저장 완료"
+          tail -n 3000 /tmp/run.log > /tmp/run.log.tail
+          python tools/redact_run_log.py /tmp/run.log.tail > "results/logs/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.log"
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -- results/logs
+          if git diff --cached --quiet; then echo "새 실행 기록 없음"; exit 0; fi
+          git commit -m "실행 기록"
+          branch=$(git branch --show-current)
+          if [ -z "$branch" ]; then echo "체크아웃 브랜치를 확인할 수 없어 기록 저장 실패"; exit 1; fi
+          if ! git push origin "HEAD:$branch"; then echo "현재 체크아웃 브랜치 push 실패 — 재기반 없이 중단"; exit 1; fi
+          echo "비밀값 제거 후 실행 기록 저장 완료"
