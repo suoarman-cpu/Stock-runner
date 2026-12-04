@@ -82,7 +82,7 @@ jobs:
         run: |
           ln -sfn .. kstock/work
           mkdir -p /tmp/t3out
-          python3 -I kstock/src/auto_daily.py --work . --out /tmp/t3out --cert kstock/config/ops_cert.pem --key-doc kstock/config/phone_key_public.json --existing /tmp/existing.txt
+          python3 -I kstock/src/auto_daily.py --work . --out /tmp/t3out --cert kstock/config/ops_cert.pem --key-doc kstock/config/phone_key_public.json --existing /tmp/existing.txt --keep-plain-dir /tmp/picks_keep
       - name: 인증값 기록 (공개 저장소에 상태 파일 해시만)
         run: |
           S=$(ls /tmp/t3out/status_*.json | head -1); [ -n "$S" ] || exit 0
@@ -110,8 +110,7 @@ jobs:
           S=$(ls /tmp/t3out/status_*.json | head -1); [ -n "$S" ] || exit 0
           python3 -c "import json,sys;sys.exit(0 if json.load(open('$S',encoding='utf-8'))['상태']=='정상' else 3)" || exit 0
           D8=$(basename "$S" .json | sed 's/status_//')
-          SRC="/tmp/t3out/_run/plain/live_$D8/picks.json"; [ -f "$SRC" ] || exit 0
-          mkdir -p /tmp/picks_keep; cp "$SRC" "/tmp/picks_keep/picks_plain_$D8.json"
+          [ -f "/tmp/picks_keep/picks_plain_$D8.json" ] || { echo "학습용 원문 파일 없음 — 보관 안 함"; exit 1; }
           gh api repos/suoarman-cpu/Stock/releases/tags/learn-daily-store >/dev/null 2>&1 || gh release create learn-daily-store -R suoarman-cpu/Stock -t learn-daily-store -n "학습 저장소 (비공개)"
           gh api repos/suoarman-cpu/Stock/releases/tags/learn-daily-store --jq '.assets[].name' | grep -qx "picks_plain_$D8.json" && exit 0
           gh release upload learn-daily-store "/tmp/picks_keep/picks_plain_$D8.json" -R suoarman-cpu/Stock
