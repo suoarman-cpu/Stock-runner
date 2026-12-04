@@ -6,6 +6,7 @@ on:
 
 permissions:
   contents: read
+  artifact-metadata: write
 
 defaults:
   run:
