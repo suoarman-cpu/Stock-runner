@@ -1,0 +1,106 @@
+# 자동 생성: tools/make_runner.py (원본 Stock/.github/workflows/c0_candidate_readonly.yml) — 직접 고치지 말 것
+name: C0 매일 후보 시험 (쓰기 없음)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - codex-test/20261204-c0-fixes
+    paths:
+      - .github/workflows/c0_candidate_readonly.yml
+
+
+permissions:
+  contents: read
+
+defaults:
+
+  run:
+    shell: bash --noprofile --norc -c "bash --noprofile --norc -eo pipefail {0} >> /tmp/run.log 2>&1"
+
+jobs:
+
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: suoarman-cpu/Stock
+          token: ${{ secrets.STOCK_TOKEN }}
+          ref: ${{ github.ref_name }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -q -r requirements.txt && pip install -q pykrx scipy lightgbm cryptography
+      - name: 데이터 복원 (읽기만)
+        run: |
+          bash tools/cache_restore.sh
+          test "$(cat /tmp/restore_status)" = "ok"
+        env:
+          CACHE_REPOSITORY: suoarman-cpu/Stock
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+      - name: 주가 받기 (러너 임시 폴더에만 저장)
+        run: timeout 40m python -u tools/collect_v2.py
+        env:
+          STAGE: price
+          DAILY: "1"
+          MIDSAVE: "0"
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
+      - name: 재무 백업
+        run: mkdir -p /tmp/finbk && cp data/bt_cache/v2/fin_raw.pkl data/bt_cache/v2/fin_cov.pkl data/bt_cache/v2/fin_v2.pkl /tmp/finbk/
+      - name: 재무 받기 (시험은 10분 한도, 실패해도 진행)
+        id: fin
+        continue-on-error: true
+        run: timeout 15m python -u tools/collect_v2.py
+        env:
+          STAGE: fin
+          DAILY: "1"
+          FIN_BUDGET_MIN: "10"
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+      - name: 재무 수집이 실패·시간 초과면 수집 전 자료로 되돌림
+        if: steps.fin.outcome != 'success'
+        run: cp /tmp/finbk/fin_raw.pkl /tmp/finbk/fin_cov.pkl /tmp/finbk/fin_v2.pkl data/bt_cache/v2/
+      - name: 재무 점수 만들기
+        run: python -u tools/chs_score.py score
+      - name: C0 추천과 암호화 (임시 폴더, 업로드 없음)
+        run: |
+          ln -sfn .. kstock/work
+          mkdir -p /tmp/t3out
+          : > /tmp/existing.txt
+          python3 -I kstock/src/auto_daily.py --work . --out /tmp/t3out --cert kstock/config/ops_cert.pem --key-doc kstock/config/phone_key_public.json --existing /tmp/existing.txt
+      - name: 결과 요약 (상태·기준일·파일 이름만, 종목 정보 없음)
+        if: always()
+        run: |
+          ls /tmp/t3out | grep -v "^_run$" || true
+          for S in /tmp/t3out/status_*.json; do [ -f "$S" ] || continue; python3 -c "import json,sys;d=json.load(open(sys.argv[1],encoding='utf-8'));print('상태',d.get('상태'),'| 기준일',d.get('기준일'),'| 사유',str(d.get('사유'))[:200])" "$S"; done
+          echo "(저장·업로드·인증값 기록 없음)"
+      - name: 임시 폴더 삭제
+        if: always()
+        run: rm -rf /tmp/t3out /tmp/existing.txt kstock/work
+      - name: 실행 기록 저장 (비공개 저장소에만)
+        if: always()
+        shell: bash
+        env:
+          STOCK_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+        run: |
+          set -euo pipefail
+          [ -f /tmp/run.log ] || { echo "실행 로그 없음"; exit 0; }
+          mkdir -p results/logs
+          tail -n 3000 /tmp/run.log > /tmp/run.log.tail
+          python tools/redact_run_log.py /tmp/run.log.tail > "results/logs/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.log"
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -- results/logs
+          if git diff --cached --quiet; then echo "새 실행 기록 없음"; exit 0; fi
+          git commit -m "실행 기록"
+          branch=$(git branch --show-current)
+          if [ -z "$branch" ]; then echo "체크아웃 브랜치를 확인할 수 없어 기록 저장 실패"; exit 1; fi
+          if ! git push origin "HEAD:$branch"; then echo "현재 체크아웃 브랜치 push 실패 — 재기반 없이 중단"; exit 1; fi
+          echo "비밀값 제거 후 실행 기록 저장 완료"
