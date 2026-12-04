@@ -35,6 +35,18 @@ jobs:
           rc=$?
           printf 'pytest_exit_code=%s\n' "$rc" > results/logs/gpt_candidate_pytest_status.txt
           exit "$rc"
+      - name: 시험 결과 출력
+        if: always()
+        run: |
+          cat results/logs/gpt_candidate_pytest.log || true
+          cat results/logs/gpt_candidate_pytest_status.txt || true
+      - name: 시험 결과 보관
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpt-candidate-pytest
+          path: results/logs/gpt_candidate_pytest.*
+          if-no-files-found: warn
       - name: 실행 기록 저장 (비공개 저장소에만)
         if: always()
         shell: bash
