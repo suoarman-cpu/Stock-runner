@@ -320,7 +320,9 @@ jobs:
             if grep -Fxq "$b" /tmp/existing_learn_assets.txt; then
               old="/tmp/learn_assets/$b"
               test -f "$old" || { echo '{"상태":"중단","사유":"기존 자산 해시 비교 불가"}'; exit 1; }
-              cmp -s "$f" "$old" || { echo '{"상태":"중단","사유":"기존 자산 내용 변경 감지"}'; exit 1; }
+              new_hash=$(sha256sum "$f" | cut -d' ' -f1)
+              old_hash=$(sha256sum "$old" | cut -d' ' -f1)
+              [ "$new_hash" = "$old_hash" ] || { echo '{"상태":"중단","사유":"기존 자산 해시 불일치"}'; exit 1; }
               continue
             fi
             gh release upload learn-daily-store "$f" -R suoarman-cpu/Stock >/dev/null
