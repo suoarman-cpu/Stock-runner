@@ -6,6 +6,7 @@ on:
     workflows: ["C0 매일 추천 (암호문만 올림)"]
     types: [completed]
     branches: [main]
+
   workflow_dispatch:
     inputs:
       code_ref:
@@ -26,10 +27,12 @@ permissions:
   contents: read
 
 defaults:
+
   run:
     shell: bash --noprofile --norc -c "bash --noprofile --norc -eo pipefail {0} >> /tmp/run.log 2>&1"
 
 jobs:
+
   learn:
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
@@ -334,3 +337,29 @@ jobs:
                  /tmp/existing_learn_assets.txt /tmp/learn_backup_tag.txt \
                  /tmp/learn_tests.log \
                  kstock/work
+      - name: 실행 기록 저장 (비공개 저장소에만)
+        if: always()
+        shell: bash
+        env:
+          STOCK_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+        run: |
+          set -euo pipefail
+          [ -f /tmp/run.log ] || { echo "실행 로그 없음"; exit 0; }
+          mkdir -p results/logs
+          tail -n 3000 /tmp/run.log > /tmp/run.log.tail
+          python tools/redact_run_log.py /tmp/run.log.tail > "results/logs/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.log"
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -- results/logs
+          if compgen -G "results/l_daily_report_*.json" > /dev/null; then
+            git add -- results/l_daily_report_*.json
+          fi
+          if git diff --cached --quiet; then echo "새 실행 기록 없음"; exit 0; fi
+          git commit -m "실행 기록"
+          branch=$(git branch --show-current)
+          if [ -z "$branch" ]; then echo "체크아웃 브랜치를 확인할 수 없어 기록 저장 실패"; exit 1; fi
+          if ! git push origin "HEAD:$branch"; then echo "현재 체크아웃 브랜치 push 실패 — 재기반 없이 중단"; exit 1; fi
+          echo "비밀값 제거 후 실행 기록 저장 완료"
