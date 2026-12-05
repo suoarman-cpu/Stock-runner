@@ -136,19 +136,21 @@ jobs:
           src = pathlib.Path("/tmp/learn_assets")
           dst = pathlib.Path("/tmp/learn_store") / "l"
           dst.mkdir(parents=True, exist_ok=True)
+          assets = [p for p in src.iterdir() if p.is_file() and p.name.startswith("learn_l_")]
           states = []
-          for p in src.iterdir():
-              if not p.is_file() or not p.name.startswith("learn_l_"):
-                  continue
+          for p in assets:
               name = p.name[len("learn_l_"):]
               m = re.fullmatch(r"state_(\d{8})\.pkl", name)
               if m:
                   states.append((m.group(1), p))
-              elif name.startswith("l_daily_report_"):
-                  continue
-              else:
-                  shutil.copy2(p, dst / name)
+          # 상태 스냅샷이 있어야만 L 자산 묶음을 복원한다.
+          # 업로드 도중 중단되어 스냅샷이 없는 부분 자산은 재생성하게 둔다.
           if states:
+              for p in assets:
+                  name = p.name[len("learn_l_"):]
+                  if name.startswith("state_") or name.startswith("l_daily_report_"):
+                      continue
+                  shutil.copy2(p, dst / name)
               shutil.copy2(sorted(states)[-1][1], dst / "l_state.pkl")
           PY
 
