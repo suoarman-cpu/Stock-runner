@@ -131,8 +131,7 @@ jobs:
           PY
             fi
           fi
-          if [ -z "$REBUILD" ]; then
-            python - <<'PY'
+          python - <<'PY'
           import pathlib, re, shutil
           src = pathlib.Path("/tmp/learn_assets")
           dst = pathlib.Path("/tmp/learn_store") / "l"
@@ -152,7 +151,6 @@ jobs:
           if states:
               shutil.copy2(sorted(states)[-1][1], dst / "l_state.pkl")
           PY
-          fi
 
       - name: 목표일 확인 및 보관된 추천 목록 대조
         env:
@@ -310,7 +308,7 @@ jobs:
             test -s /tmp/learn_backup_tag.txt || { echo '{"상태":"중단","사유":"백업 Release 확인 안 됨"}'; exit 1; }
             BK=$(cat /tmp/learn_backup_tag.txt)
             gh release view "$BK" -R suoarman-cpu/Stock >/dev/null
-            for n in $(grep -E '^learn_' /tmp/existing_learn_assets.txt); do
+            for n in $(grep -E '^learn_' /tmp/existing_learn_assets.txt | grep -v '^learn_l_'); do
               gh release delete-asset learn-daily-store "$n" -R suoarman-cpu/Stock -y
             done
             : > /tmp/existing_learn_assets.txt
