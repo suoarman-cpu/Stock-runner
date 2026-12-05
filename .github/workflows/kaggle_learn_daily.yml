@@ -146,12 +146,15 @@ jobs:
           # 상태 스냅샷이 있어야만 L 자산 묶음을 복원한다.
           # 업로드 도중 중단되어 스냅샷이 없는 부분 자산은 재생성하게 둔다.
           if states:
+              latest_day, latest_state = sorted(states)[-1]
               for p in assets:
                   name = p.name[len("learn_l_"):]
                   if name.startswith("state_") or name.startswith("l_daily_report_"):
                       continue
-                  shutil.copy2(p, dst / name)
-              shutil.copy2(sorted(states)[-1][1], dst / "l_state.pkl")
+                  dated = re.search(r"_(\d{8})\.(?:pkl|json)$", name)
+                  if dated and dated.group(1) <= latest_day:
+                      shutil.copy2(p, dst / name)
+              shutil.copy2(latest_state, dst / "l_state.pkl")
           PY
 
       - name: 목표일 확인 및 보관된 추천 목록 대조
