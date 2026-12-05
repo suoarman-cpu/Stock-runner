@@ -311,7 +311,8 @@ jobs:
             for n in $(grep -E '^learn_' /tmp/existing_learn_assets.txt | grep -v '^learn_l_'); do
               gh release delete-asset learn-daily-store "$n" -R suoarman-cpu/Stock -y
             done
-            : > /tmp/existing_learn_assets.txt
+            grep -E '^learn_l_' /tmp/existing_learn_assets.txt > /tmp/existing_learn_assets.keep || true
+            mv /tmp/existing_learn_assets.keep /tmp/existing_learn_assets.txt
           fi
           for f in /tmp/new_assets/*; do
             [ -f "$f" ] || continue
