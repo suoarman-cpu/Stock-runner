@@ -39,8 +39,6 @@ jobs:
       - name: 비공개 Stock main 체크아웃
         uses: actions/checkout@v4
         with:
-          repository: suoarman-cpu/Stock
-          token: ${{ secrets.STOCK_TOKEN }}
           ref: ${{ inputs.code_ref || 'main' }}
 
       - name: Python 설정
