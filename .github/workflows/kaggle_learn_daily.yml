@@ -6,7 +6,6 @@ on:
     workflows: ["C0 매일 추천 (암호문만 올림)"]
     types: [completed]
     branches: [main]
-
   workflow_dispatch:
     inputs:
       code_ref:
@@ -24,16 +23,13 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write
-  actions: write
+  contents: read
 
 defaults:
-
   run:
     shell: bash --noprofile --norc -c "bash --noprofile --norc -eo pipefail {0} >> /tmp/run.log 2>&1"
 
 jobs:
-
   learn:
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
@@ -118,11 +114,11 @@ jobs:
                   folder = dst / "days" / d
                   folder.mkdir(parents=True, exist_ok=True)
                   shutil.copy2(p, folder / "summary.json")
-                  continue
               # 종목별 조건 학습 버전 파일은 모두 복원
               if re.fullmatch(r"learn_cond_V\d+\.\d+_\d{8}\.pkl", p.name):
                   (dst / "cond").mkdir(parents=True, exist_ok=True)
                   shutil.copy2(p, dst / "cond" / p.name[len("learn_"):])
+                  continue
               m = re.fullmatch(r"learn_status_(\d{8})\.json", p.name)
               if m:
                   shutil.copy2(p, dst / "status" / p.name)
@@ -132,6 +128,28 @@ jobs:
               shutil.copy2(states[-1], dst / "cond" / "cond_state.pkl")
           PY
             fi
+          fi
+          if [ -z "$REBUILD" ]; then
+            python - <<'PY'
+          import pathlib, re, shutil
+          src = pathlib.Path("/tmp/learn_assets")
+          dst = pathlib.Path("/tmp/learn_store") / "l"
+          dst.mkdir(parents=True, exist_ok=True)
+          states = []
+          for p in src.iterdir():
+              if not p.is_file() or not p.name.startswith("learn_l_"):
+                  continue
+              name = p.name[len("learn_l_"):]
+              m = re.fullmatch(r"state_(\d{8})\.pkl", name)
+              if m:
+                  states.append((m.group(1), p))
+              elif name.startswith("l_daily_report_"):
+                  continue
+              else:
+                  shutil.copy2(p, dst / name)
+          if states:
+              shutil.copy2(sorted(states)[-1][1], dst / "l_state.pkl")
+          PY
           fi
 
       - name: 목표일 확인 및 보관된 추천 목록 대조
@@ -226,6 +244,7 @@ jobs:
             --kernel-id "${{ vars.KAGGLE_LEARN_KERNEL_ID || 'suoarman/learn-daily-kernel' }}" \
             --destination /tmp/learn_store \
             --timeout-minutes 30 \
+            --replay-days 60 \
             ${REBUILD:+--start "$REBUILD" --allow-backfill} \
             >/tmp/learn_result.log 2>&1 && rc=0 || rc=$?
           cat /tmp/learn_result.log      # 실패 종료 코드(D-04)여도 진단 출력은 남긴다
@@ -268,6 +287,19 @@ jobs:
               shutil.copy2(p, dst / p.name)
           for p in sorted((src / "cond").glob("cond_*.pkl")) if (src / "cond").is_dir() else []:
               shutil.copy2(p, dst / f"learn_{p.name}")
+          ldir = src / "l"
+          if ldir.is_dir():
+              for p in sorted(ldir.iterdir()):
+                  if not p.is_file():
+                      continue
+                  if p.name == "l_state.pkl":
+                      shutil.copy2(p, dst / f"learn_l_state_{__import__('os').environ['TARGET_DATE']}.pkl")
+                  else:
+                      shutil.copy2(p, dst / f"learn_l_{p.name}")
+          reports = pathlib.Path("results")
+          if reports.is_dir():
+              for p in sorted(reports.glob("l_daily_report_*.json")):
+                  shutil.copy2(p, dst / f"learn_l_{p.name}")
           PY
           gh release view learn-daily-store -R suoarman-cpu/Stock \
             --json assets --jq '.assets[].name' >/tmp/existing_learn_assets.txt
@@ -284,9 +316,13 @@ jobs:
           for f in /tmp/new_assets/*; do
             [ -f "$f" ] || continue
             b=$(basename "$f")
-            grep -Fxq "$b" /tmp/existing_learn_assets.txt && continue
-            gh release upload learn-daily-store "$f" \
-              -R suoarman-cpu/Stock >/dev/null
+            if grep -Fxq "$b" /tmp/existing_learn_assets.txt; then
+              old="/tmp/learn_assets/$b"
+              test -f "$old" || { echo '{"상태":"중단","사유":"기존 자산 해시 비교 불가"}'; exit 1; }
+              cmp -s "$f" "$old" || { echo '{"상태":"중단","사유":"기존 자산 내용 변경 감지"}'; exit 1; }
+              continue
+            fi
+            gh release upload learn-daily-store "$f" -R suoarman-cpu/Stock >/dev/null
           done
 
       - name: 임시 평문·캐시 정리
@@ -300,15 +336,3 @@ jobs:
                  /tmp/existing_learn_assets.txt /tmp/learn_backup_tag.txt \
                  /tmp/learn_tests.log \
                  kstock/work
-      - name: 실행 기록 저장 (비공개 저장소에만)
-        if: always()
-        shell: bash
-        run: |
-          [ -f /tmp/run.log ] || exit 0
-          mkdir -p results/logs
-          tail -n 3000 /tmp/run.log | sed -E 's/(로그인 ID: ).*/\1***/' > "results/logs/${{ github.workflow }}-${{ github.job }}${{ strategy.job-index != '' && format('-{0}', strategy.job-index) || '' }}.log"
-          git config user.name "github-actions"; git config user.email "github-actions@users.noreply.github.com"
-          git add results/logs >/dev/null 2>&1 || exit 0
-          git commit -qm "실행 기록" >/dev/null 2>&1 || exit 0
-          for i in 1 2 3 4 5; do git pull -q --rebase -X theirs --autostash origin main >/dev/null 2>&1; git push -q >/dev/null 2>&1 && break; git push -q -f origin HEAD:refs/heads/run-logs >/dev/null 2>&1 && break; sleep $((RANDOM % 10 + 3)); done
-          echo "기록 저장 완료"
