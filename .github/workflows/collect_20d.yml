@@ -97,6 +97,8 @@ jobs:
           START_DATE: ${{ inputs.start }}
           END_DATE: ${{ inputs.end }}
           MAX_MINUTES: ${{ inputs.max_minutes }}
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
         run: |
           set -euo pipefail
           args=(--mode "$MODE" --max-minutes "$MAX_MINUTES")
