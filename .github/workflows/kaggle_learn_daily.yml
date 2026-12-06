@@ -57,7 +57,7 @@ jobs:
       - name: 의존성 설치
         run: |
           python -m pip install --disable-pip-version-check -r requirements.txt
-          python -m pip install --disable-pip-version-check kaggle==2.2.5 six pytest scipy lightgbm cryptography scikit-learn
+          python -m pip install --disable-pip-version-check kaggle==2.2.5 six pytest scipy lightgbm cryptography scikit-learn psutil
 
       - name: 기존 일봉 캐시 복원
         env:
