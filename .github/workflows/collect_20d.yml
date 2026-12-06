@@ -99,6 +99,7 @@ jobs:
           MAX_MINUTES: ${{ inputs.max_minutes }}
           KRX_ID: ${{ secrets.KRX_ID }}
           KRX_PW: ${{ secrets.KRX_PW }}
+          PYTHONPATH: ${{ github.workspace }}
         run: |
           set -euo pipefail
           args=(--mode "$MODE" --max-minutes "$MAX_MINUTES")
