@@ -124,7 +124,13 @@ jobs:
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
           git commit -m "20거래일 시험 수집 자료"
-          git push origin "HEAD:$CODE_REF"
+          for i in 1 2 3 4 5; do
+            if git push origin "HEAD:$CODE_REF"; then exit 0; fi
+            echo "push 거절 — 최신 브랜치 위로 재기반 후 재시도($i/5)"
+            git pull --rebase origin "$CODE_REF"
+            sleep 5
+          done
+          echo "push 실패 — 시험 자료 저장 안 됨"; exit 1
       - name: 실행 기록 저장 (비공개 저장소에만)
         if: always()
         shell: bash
