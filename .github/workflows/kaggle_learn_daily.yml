@@ -13,6 +13,10 @@ on:
         description: "가져올 Stock 브랜치 (기본: claude/20261205-learn-rebuild)"
         required: false
         default: "claude/20261205-learn-rebuild"
+      dry_run_last_day:
+        description: "시험 실행: 저장소의 마지막 날을 되돌려 그날을 다시 처리하고(12/04 저녁 상황 재현), 비공개 Release 에는 아무것도 올리지 않음. 'true' 일 때만 동작"
+        required: false
+        default: ""
       rebuild_from:
         description: "학습을 이 날짜(YYYY-MM-DD 거래일)부터 처음부터 다시 쌓기. 비워 두면 평소 이어받기. 기존 학습 저장소는 백업 Release 로 복사 뒤 교체"
         required: false
@@ -157,6 +161,20 @@ jobs:
               shutil.copy2(latest_state, dst / "l_state.pkl")
           PY
 
+      - name: 시험 실행 - 저장소 마지막 날 되돌리기(작업 사본만)
+        if: inputs.dry_run_last_day == 'true'
+        run: |
+          python - <<'PY'
+          import pathlib, shutil
+          st = pathlib.Path("/tmp/learn_store")
+          days = sorted(p.name for p in (st / "days").iterdir() if p.is_dir() and p.name.isdigit())
+          last = days[-1]
+          shutil.rmtree(st / "days" / last)
+          for p in (st / "status").glob(f"*{last}*"):
+              p.unlink()
+          print(f"시험 실행: 작업 사본에서 마지막 날 {last} 를 지움(비공개 Release 는 그대로)")
+          PY
+
       - name: 목표일 확인 및 보관된 추천 목록 대조
         env:
           REBUILD: ${{ inputs.rebuild_from || '' }}
@@ -262,7 +280,7 @@ jobs:
           exit 1
 
       - name: 완료된 날짜만 비공개 Stock Release에 추가
-        if: steps.learn.outcome == 'success'
+        if: steps.learn.outcome == 'success' && inputs.dry_run_last_day != 'true'
         env:
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
           REBUILD: ${{ inputs.rebuild_from || '' }}
