@@ -21,6 +21,10 @@ on:
         description: "학습을 이 날짜(YYYY-MM-DD 거래일)부터 처음부터 다시 쌓기. 비워 두면 평소 이어받기. 기존 학습 저장소는 백업 Release 로 복사 뒤 교체"
         required: false
         default: ""
+      local_run:
+        description: "Kaggle 제출 없이 준비 입력 사본으로 러너에서 Notebook 학습 경로 실행"
+        required: false
+        default: ""
 
 
 concurrency:
@@ -246,7 +250,7 @@ jobs:
           print("가짜 자료 시험: 전체 통과")
           PY
 
-      - name: Kaggle 학습 제출·회수
+      - name: 학습 실행 (Kaggle 또는 러너 로컬)
         id: learn
         timeout-minutes: 65
         continue-on-error: true
@@ -254,7 +258,10 @@ jobs:
           KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
           KAGGLE_POST_UPLOAD_WAIT: "300"
           REBUILD: ${{ inputs.rebuild_from || '' }}
+          LOCAL_RUN: ${{ inputs.local_run || '' }}
         run: |
+          LOCAL_ARGS=()
+          if [ "$LOCAL_RUN" = "true" ]; then LOCAL_ARGS+=(--local-run); fi
           python kaggle/learn_daily/run_and_fetch.py \
             --repo-root . \
             --daily-dir data/bt_cache/v2 \
@@ -269,6 +276,7 @@ jobs:
             --timeout-minutes 30 \
             --replay-days 60 \
             ${REBUILD:+--start "$REBUILD" --allow-backfill} \
+            "${LOCAL_ARGS[@]}" \
             >/tmp/learn_result.log 2>&1 && rc=0 || rc=$?
           cat /tmp/learn_result.log      # 실패 종료 코드(D-04)여도 진단 출력은 남긴다
           exit $rc
@@ -280,7 +288,7 @@ jobs:
           exit 1
 
       - name: 완료된 날짜만 비공개 Stock Release에 추가
-        if: steps.learn.outcome == 'success' && inputs.dry_run_last_day != 'true'
+        if: steps.learn.outcome == 'success' && inputs.dry_run_last_day != 'true' && inputs.local_run != 'true'
         env:
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
           REBUILD: ${{ inputs.rebuild_from || '' }}

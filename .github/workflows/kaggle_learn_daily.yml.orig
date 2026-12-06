@@ -1,0 +1,397 @@
+# 자동 생성: tools/make_runner.py (원본 Stock/.github/workflows/kaggle_learn_daily.yml) — 직접 고치지 말 것
+name: Kaggle 매일 학습 갱신
+
+on:
+  workflow_run:
+    workflows: ["C0 매일 추천 (암호문만 올림)"]
+    types: [completed]
+    branches: [main]
+
+  workflow_dispatch:
+    inputs:
+      code_ref:
+        description: "가져올 Stock 브랜치 (기본: main)"
+        required: false
+        default: "main"
+      dry_run_last_day:
+        description: "시험 실행: 저장소의 마지막 날을 되돌려 그날을 다시 처리하고(12/04 저녁 상황 재현), 비공개 Release 에는 아무것도 올리지 않음. 'true' 일 때만 동작"
+        required: false
+        default: ""
+      rebuild_from:
+        description: "학습을 이 날짜(YYYY-MM-DD 거래일)부터 처음부터 다시 쌓기. 비워 두면 평소 이어받기. 기존 학습 저장소는 백업 Release 로 복사 뒤 교체"
+        required: false
+        default: ""
+
+
+concurrency:
+  group: kaggle-learn-daily
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+defaults:
+
+  run:
+    shell: bash --noprofile --norc -c "bash --noprofile --norc -eo pipefail {0} >> /tmp/run.log 2>&1"
+
+jobs:
+
+  learn:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: suoarman-cpu/Stock
+          token: ${{ secrets.STOCK_TOKEN }}
+          ref: ${{ inputs.code_ref || 'main' }}
+
+      - name: Python 설정
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: 의존성 설치
+        run: |
+          python -m pip install --disable-pip-version-check -r requirements.txt
+          python -m pip install --disable-pip-version-check kaggle==2.2.5 six pytest scipy lightgbm cryptography scikit-learn psutil
+
+      - name: 기존 일봉 캐시 복원
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+        run: |
+          bash tools/cache_restore.sh >/tmp/cache_restore.log 2>&1 || {
+            echo '{"상태":"갱신 전","사유":"일봉 캐시 복원 실패"}'
+            exit 1
+          }
+
+      - name: 기존 C0 상태 파일 회수
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+        run: |
+          mkdir -p /tmp/c0status
+          gh release download t3-daily \
+            -R suoarman-cpu/Stock \
+            --pattern 'status_*.json' \
+            --dir /tmp/c0status >/tmp/status_download.log 2>&1 || {
+              echo '{"상태":"갱신 전","사유":"기존 C0 상태 파일 회수 실패"}'
+              exit 1
+            }
+
+      - name: 이전 학습 저장소 회수
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          REBUILD: ${{ inputs.rebuild_from || '' }}
+        run: |
+          mkdir -p /tmp/learn_assets /tmp/learn_store/days /tmp/learn_store/status
+          if gh release view learn-daily-store -R suoarman-cpu/Stock >/dev/null 2>&1; then
+            gh release download learn-daily-store \
+              -R suoarman-cpu/Stock \
+              --dir /tmp/learn_assets >/tmp/store_download.log 2>&1
+            if [ -n "$REBUILD" ]; then
+              # 처음부터 다시 쌓기: 기존 학습 기록을 백업 Release 로 복사해 둔다(지우지 않음). 저장소는 빈 채로 시작.
+              BK="learn-daily-store-backup-$(date -u +%Y%m%d%H%M)"
+              gh release create "$BK" -R suoarman-cpu/Stock --title "학습 저장소 백업 (다시 쌓기 전)" \
+                --notes "다시 쌓기 직전의 학습 기록 사본. 종목 정보 포함, 비공개 보관 전용." >/dev/null
+              for f in /tmp/learn_assets/learn_*; do
+                [ -f "$f" ] || continue
+                gh release upload "$BK" "$f" -R suoarman-cpu/Stock >/dev/null
+              done
+              echo "$BK" > /tmp/learn_backup_tag.txt
+            else
+            python - <<'PY'
+          import pathlib, re, shutil
+          src = pathlib.Path("/tmp/learn_assets")
+          dst = pathlib.Path("/tmp/learn_store")
+          for p in src.iterdir():
+              m = re.fullmatch(r"learn_(\d{8})_(records|cases)\.pkl", p.name)
+              if m:
+                  d, kind = m.groups()
+                  folder = dst / "days" / d
+                  folder.mkdir(parents=True, exist_ok=True)
+                  shutil.copy2(p, folder / f"{kind}.pkl")
+                  continue
+              m = re.fullmatch(r"learn_(\d{8})_summary\.json", p.name)
+              if m:
+                  d = m.group(1)
+                  folder = dst / "days" / d
+                  folder.mkdir(parents=True, exist_ok=True)
+                  shutil.copy2(p, folder / "summary.json")
+              # 종목별 조건 학습 버전 파일은 모두 복원
+              if re.fullmatch(r"learn_cond_V\d+\.\d+_\d{8}\.pkl", p.name):
+                  (dst / "cond").mkdir(parents=True, exist_ok=True)
+                  shutil.copy2(p, dst / "cond" / p.name[len("learn_"):])
+                  continue
+              m = re.fullmatch(r"learn_status_(\d{8})\.json", p.name)
+              if m:
+                  shutil.copy2(p, dst / "status" / p.name)
+          states = sorted(src.glob("learn_cond_state_*.pkl"))
+          if states:
+              (dst / "cond").mkdir(parents=True, exist_ok=True)
+              shutil.copy2(states[-1], dst / "cond" / "cond_state.pkl")
+          PY
+            fi
+          fi
+          python - <<'PY'
+          import pathlib, re, shutil
+          src = pathlib.Path("/tmp/learn_assets")
+          dst = pathlib.Path("/tmp/learn_store") / "l"
+          dst.mkdir(parents=True, exist_ok=True)
+          assets = [p for p in src.iterdir() if p.is_file() and p.name.startswith("learn_l_")]
+          states = []
+          for p in assets:
+              name = p.name[len("learn_l_"):]
+              m = re.fullmatch(r"state_(\d{8})\.pkl", name)
+              if m:
+                  states.append((m.group(1), p))
+          # 상태 스냅샷이 있어야만 L 자산 묶음을 복원한다.
+          # 업로드 도중 중단되어 스냅샷이 없는 부분 자산은 재생성하게 둔다.
+          if states:
+              latest_day, latest_state = sorted(states)[-1]
+              for p in assets:
+                  name = p.name[len("learn_l_"):]
+                  if name.startswith("state_") or name.startswith("l_daily_report_"):
+                      continue
+                  dated = re.search(r"_(\d{8})\.(?:pkl|json)$", name)
+                  if dated and dated.group(1) <= latest_day:
+                      shutil.copy2(p, dst / name)
+              shutil.copy2(latest_state, dst / "l_state.pkl")
+          PY
+
+      - name: 시험 실행 - 저장소 마지막 날 되돌리기(작업 사본만)
+        if: inputs.dry_run_last_day == 'true'
+        run: |
+          python - <<'PY'
+          import pathlib, shutil
+          st = pathlib.Path("/tmp/learn_store")
+          days = sorted(p.name for p in (st / "days").iterdir() if p.is_dir() and p.name.isdigit())
+          last = days[-1]
+          shutil.rmtree(st / "days" / last)
+          for p in (st / "status").glob(f"*{last}*"):
+              p.unlink()
+          print(f"시험 실행: 작업 사본에서 마지막 날 {last} 를 지움(비공개 Release 는 그대로)")
+          PY
+
+      - name: 목표일 확인 및 보관된 추천 목록 대조
+        env:
+          REBUILD: ${{ inputs.rebuild_from || '' }}
+        run: |
+          ln -sfn .. kstock/work
+          TARGET=$(python - <<'PY'
+          import glob, pandas as pd
+          D = {}
+          for f in sorted(glob.glob("data/bt_cache/v2/daily_*.pkl")):
+              D.update(pd.read_pickle(f))
+          good = [str(k).replace("-", "")[:8] for k,v in D.items() if v is not None]
+          if not good:
+              raise SystemExit(2)
+          print(max(good))
+          PY
+          )
+          echo "TARGET_DATE=$TARGET" >> "$GITHUB_ENV"
+          python kaggle/learn_daily/extract_picks.py \
+            --repo-root . \
+            --daily-dir data/bt_cache/v2 \
+            --store /tmp/learn_store \
+            --status-dir /tmp/c0status \
+            --calendar-out /tmp/learn_calendar.csv \
+            --picks-out /tmp/learn_picks \
+            --plain-dir /tmp/learn_assets \
+            ${REBUILD:+--start "$REBUILD"} \
+            --date "$TARGET" >/tmp/picks_replay.log 2>&1 || {
+              tail -n 60 /tmp/picks_replay.log
+              echo '{"상태":"갱신 전","사유":"보관된 추천 목록 없음 또는 지문 대조 실패"}'
+              exit 1
+            }
+
+      - name: 가짜 자료 시험
+        run: |
+          python - <<'PY'
+          import pytest
+
+          class SafeFailureReporter:
+              def __init__(self):
+                  self.failed = []
+
+              def pytest_runtest_logreport(self, report):
+                  if report.when == "call" and report.failed:
+                      filename, lineno, test_name = report.location
+                      self.failed.append(
+                          f"{filename}:{lineno + 1}:{test_name}"
+                      )
+
+          reporter = SafeFailureReporter()
+          result = pytest.main(
+              [
+                  "-q",
+                  "-rN",
+                  "--tb=no",
+                  "kaggle/learn_daily/tests",
+              ],
+              plugins=[reporter],
+          )
+
+          if reporter.failed:
+              for item in reporter.failed:
+                  print(item)
+              raise SystemExit(1)
+
+          if result != pytest.ExitCode.OK:
+              print("시험 실패: 실패 시험 위치를 특정할 수 없음")
+              raise SystemExit(1)
+
+          print("가짜 자료 시험: 전체 통과")
+          PY
+
+      - name: Kaggle 학습 제출·회수
+        id: learn
+        timeout-minutes: 65
+        continue-on-error: true
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          KAGGLE_POST_UPLOAD_WAIT: "300"
+          REBUILD: ${{ inputs.rebuild_from || '' }}
+        run: |
+          python kaggle/learn_daily/run_and_fetch.py \
+            --repo-root . \
+            --daily-dir data/bt_cache/v2 \
+            --calendar /tmp/learn_calendar.csv \
+            --picks-dir /tmp/learn_picks \
+            --store /tmp/learn_store \
+            --date "$TARGET_DATE" \
+            --work /tmp/learn_work \
+            --dataset-id "${{ vars.KAGGLE_LEARN_DATASET_ID || 'suoarman/learn-daily-input' }}" \
+            --kernel-id "${{ vars.KAGGLE_LEARN_KERNEL_ID || 'suoarman/learn-daily-kernel' }}" \
+            --destination /tmp/learn_store \
+            --timeout-minutes 30 \
+            --replay-days 60 \
+            ${REBUILD:+--start "$REBUILD" --allow-backfill} \
+            >/tmp/learn_result.log 2>&1 && rc=0 || rc=$?
+          cat /tmp/learn_result.log      # 실패 종료 코드(D-04)여도 진단 출력은 남긴다
+          exit $rc
+
+      - name: Kaggle 단계 실패·시간 초과 결과 처리
+        if: always() && steps.learn.outcome != 'success'
+        run: |
+          echo '{"상태":"갱신 전","사유":"Kaggle 단계 실패 또는 시간 제한 초과"}'
+          exit 1
+
+      - name: 완료된 날짜만 비공개 Stock Release에 추가
+        if: steps.learn.outcome == 'success' && inputs.dry_run_last_day != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          REBUILD: ${{ inputs.rebuild_from || '' }}
+        run: |
+          grep -q '"상태": "완료"' /tmp/learn_result.log || {
+            echo '{"상태":"갱신 전","사유":"Kaggle 완료 결과 확인 안 됨"}'
+            exit 0
+          }
+          gh release view learn-daily-store -R suoarman-cpu/Stock >/dev/null 2>&1 || \
+            gh release create learn-daily-store \
+              -R suoarman-cpu/Stock \
+              --title "비공개 학습 저장소" \
+              --notes "날짜별 학습 기록. 종목 정보 포함, 비공개 저장 전용."
+          mkdir -p /tmp/new_assets
+          python - <<'PY'
+          import pathlib, shutil
+          src = pathlib.Path("/tmp/learn_store")
+          dst = pathlib.Path("/tmp/new_assets")
+          for day in sorted((src / "days").iterdir()):
+              if not day.is_dir() or not day.name.isdigit():
+                  continue
+              for kind in ("records", "cases", "summary"):
+                  p = day / (kind + (".pkl" if kind != "summary" else ".json"))
+                  if p.is_file():
+                      shutil.copy2(p, dst / f"learn_{day.name}_{kind}{p.suffix}")
+          for p in list((src / "status").glob("learn_status_*.json")) + list((src / "status").glob("learn_tables_*.json")):
+              shutil.copy2(p, dst / p.name)
+          for p in sorted((src / "cond").glob("cond_*.pkl")) if (src / "cond").is_dir() else []:
+              shutil.copy2(p, dst / f"learn_{p.name}")
+          ldir = src / "l"
+          if ldir.is_dir():
+              for p in sorted(ldir.iterdir()):
+                  if not p.is_file():
+                      continue
+                  if p.name == "l_state.pkl":
+                      shutil.copy2(p, dst / f"learn_l_state_{__import__('os').environ['TARGET_DATE']}.pkl")
+                  else:
+                      shutil.copy2(p, dst / f"learn_l_{p.name}")
+          reports = pathlib.Path("results")
+          if reports.is_dir():
+              for p in sorted(reports.glob("l_daily_report_*.json")):
+                  shutil.copy2(p, dst / f"learn_l_{p.name}")
+          PY
+          # L pickle은 학습 저장소에만 보관하고, 예약 작업 전달용 요약 JSON은 러너에서 생성한다.
+          python kstock/learn/l_status.py \
+            --assets /tmp/learn_store/l \
+            --report-dir results \
+            --day "$TARGET_DATE" \
+            --out "/tmp/new_assets/learn_l_status_${TARGET_DATE}.json" \
+            || echo "L 상태 요약 생성 실패 — 학습 자산 업로드는 계속(요약은 확인 안 됨)"
+          gh release view learn-daily-store -R suoarman-cpu/Stock \
+            --json assets --jq '.assets[].name' >/tmp/existing_learn_assets.txt
+          if [ -n "$REBUILD" ]; then
+            # 백업 Release 가 있어야만 옛 학습 기록(learn_*)을 교체한다. 추천 평문(picks_plain_*)은 건드리지 않는다.
+            test -s /tmp/learn_backup_tag.txt || { echo '{"상태":"중단","사유":"백업 Release 확인 안 됨"}'; exit 1; }
+            BK=$(cat /tmp/learn_backup_tag.txt)
+            gh release view "$BK" -R suoarman-cpu/Stock >/dev/null
+            for n in $(grep -E '^learn_' /tmp/existing_learn_assets.txt | grep -v '^learn_l_'); do
+              gh release delete-asset learn-daily-store "$n" -R suoarman-cpu/Stock -y
+            done
+            grep -E '^learn_l_' /tmp/existing_learn_assets.txt > /tmp/existing_learn_assets.keep || true
+            mv /tmp/existing_learn_assets.keep /tmp/existing_learn_assets.txt
+          fi
+          for f in /tmp/new_assets/*; do
+            [ -f "$f" ] || continue
+            b=$(basename "$f")
+            if grep -Fxq "$b" /tmp/existing_learn_assets.txt; then
+              old="/tmp/learn_assets/$b"
+              test -f "$old" || { echo '{"상태":"중단","사유":"기존 자산 해시 비교 불가"}'; exit 1; }
+              new_hash=$(sha256sum "$f" | cut -d' ' -f1)
+              old_hash=$(sha256sum "$old" | cut -d' ' -f1)
+              [ "$new_hash" = "$old_hash" ] || { echo '{"상태":"중단","사유":"기존 자산 해시 불일치"}'; exit 1; }
+              continue
+            fi
+            gh release upload learn-daily-store "$f" -R suoarman-cpu/Stock >/dev/null
+          done
+
+      - name: 임시 평문·캐시 정리
+        if: always()
+        run: |
+          rm -rf /tmp/c0status /tmp/learn_assets /tmp/learn_store \
+                 /tmp/learn_picks /tmp/learn_work /tmp/new_assets \
+                 /tmp/learn_result.log /tmp/picks_replay.log \
+                 /tmp/score.log /tmp/cache_restore.log \
+                 /tmp/status_download.log /tmp/store_download.log \
+                 /tmp/existing_learn_assets.txt /tmp/learn_backup_tag.txt \
+                 /tmp/learn_tests.log \
+                 kstock/work
+      - name: 실행 기록 저장 (비공개 저장소에만)
+        if: always()
+        shell: bash
+        env:
+          STOCK_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+        run: |
+          set -euo pipefail
+          [ -f /tmp/run.log ] || { echo "실행 로그 없음"; exit 0; }
+          mkdir -p results/logs
+          tail -n 3000 /tmp/run.log > /tmp/run.log.tail
+          python tools/redact_run_log.py /tmp/run.log.tail > "results/logs/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.log"
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -- results/logs
+          if compgen -G "results/l_daily_report_*.json" > /dev/null; then
+            git add -- results/l_daily_report_*.json
+          fi
+          if git diff --cached --quiet; then echo "새 실행 기록 없음"; exit 0; fi
+          git commit -m "실행 기록"
+          branch=$(git branch --show-current)
+          if [ -z "$branch" ]; then echo "체크아웃 브랜치를 확인할 수 없어 기록 저장 실패"; exit 1; fi
+          if ! git push origin "HEAD:$branch"; then echo "현재 체크아웃 브랜치 push 실패 — 재기반 없이 중단"; exit 1; fi
+          echo "비밀값 제거 후 실행 기록 저장 완료"
