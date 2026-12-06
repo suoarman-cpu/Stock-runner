@@ -1,0 +1,150 @@
+# 자동 생성: tools/make_runner.py (원본 Stock/.github/workflows/collect_20d.yml) — 직접 고치지 말 것
+name: 20거래일 시험 수집
+
+on:
+  workflow_dispatch:
+    inputs:
+      code_ref:
+        description: "결과를 저장할 Stock 브랜치 (main 금지)"
+        required: true
+        type: string
+      mode:
+        description: "probe를 먼저 실행하고 본 수집은 승인 후 선택"
+        required: true
+        type: choice
+        options:
+          - probe
+          - full
+        default: probe
+      start:
+        description: "시작일 YYYYMMDD (비우면 최근 20거래일)"
+        required: false
+        type: string
+      end:
+        description: "종료일 YYYYMMDD (비우면 오늘)"
+        required: false
+        type: string
+      max_minutes:
+        description: "수집 시간 한도(분, 최대 318)"
+        required: true
+        default: "110"
+        type: string
+      full_approval:
+        description: "probe 확인 후 본 수집 승인 시 승인 입력"
+        required: false
+        type: string
+
+
+concurrency:
+  group: collect-20d
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+defaults:
+
+  run:
+    shell: bash --noprofile --norc -c "bash --noprofile --norc -eo pipefail {0} >> /tmp/run.log 2>&1"
+
+jobs:
+
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 325
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: suoarman-cpu/Stock
+          token: ${{ secrets.STOCK_TOKEN }}
+          ref: ${{ inputs.code_ref }}
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: 입력·브랜치 확인
+        env:
+          CODE_REF: ${{ inputs.code_ref }}
+          MODE: ${{ inputs.mode }}
+          MAX_MINUTES: ${{ inputs.max_minutes }}
+          FULL_APPROVAL: ${{ inputs.full_approval }}
+        run: |
+          set -euo pipefail
+          git check-ref-format --branch "$CODE_REF" >/dev/null
+          [ "$CODE_REF" != "main" ] || { echo "main 브랜치 저장 금지"; exit 1; }
+          [ "$(git branch --show-current)" = "$CODE_REF" ] || { echo "체크아웃 브랜치 불일치"; exit 1; }
+          [[ "$MAX_MINUTES" =~ ^[0-9]+([.][0-9]+)?$ ]] || { echo "시간 입력 오류"; exit 1; }
+          python - "$MAX_MINUTES" "$MODE" "$FULL_APPROVAL" <<'PY'
+          import sys
+          minutes = float(sys.argv[1])
+          if not 1 <= minutes <= 318:
+              raise SystemExit("시간 한도는 1~318분")
+          if sys.argv[2] not in {"probe", "full"}:
+              raise SystemExit("실행 모드 오류")
+          if sys.argv[2] == "full" and sys.argv[3] != "승인":
+              raise SystemExit("probe 확인 후 full_approval에 승인 입력 필요")
+          PY
+          echo "입력 확인 완료"
+
+      - name: 의존성 설치
+        run: pip install pykrx pandas requests
+
+      - name: 시험 수집
+        env:
+          MODE: ${{ inputs.mode }}
+          START_DATE: ${{ inputs.start }}
+          END_DATE: ${{ inputs.end }}
+          MAX_MINUTES: ${{ inputs.max_minutes }}
+        run: |
+          set -euo pipefail
+          args=(--mode "$MODE" --max-minutes "$MAX_MINUTES")
+          [ -z "$START_DATE" ] || args+=(--start "$START_DATE")
+          [ -z "$END_DATE" ] || args+=(--end "$END_DATE")
+          python -u tools/collect_20d.py "${args[@]}"
+
+      - name: 시험 자료를 체크아웃 브랜치에 저장
+        if: always()
+        env:
+          CODE_REF: ${{ inputs.code_ref }}
+        run: |
+          set -euo pipefail
+          [ "$CODE_REF" != "main" ] || { echo "main 푸시 차단"; exit 1; }
+          if [ -d data/test_collect_20d ]; then
+            git add -- data/test_collect_20d
+          fi
+          if git diff --cached --quiet; then
+            echo "저장할 새 시험 자료 없음"
+            exit 0
+          fi
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git commit -m "20거래일 시험 수집 자료"
+          git push origin "HEAD:$CODE_REF"
+      - name: 실행 기록 저장 (비공개 저장소에만)
+        if: always()
+        shell: bash
+        env:
+          STOCK_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+        run: |
+          set -euo pipefail
+          [ -f /tmp/run.log ] || { echo "실행 로그 없음"; exit 0; }
+          mkdir -p results/logs
+          tail -n 3000 /tmp/run.log > /tmp/run.log.tail
+          python tools/redact_run_log.py /tmp/run.log.tail > "results/logs/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.log"
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -- results/logs
+          if compgen -G "results/l_daily_report_*.json" > /dev/null; then
+            git add -- results/l_daily_report_*.json
+          fi
+          if git diff --cached --quiet; then echo "새 실행 기록 없음"; exit 0; fi
+          git commit -m "실행 기록"
+          branch=$(git branch --show-current)
+          if [ -z "$branch" ]; then echo "체크아웃 브랜치를 확인할 수 없어 기록 저장 실패"; exit 1; fi
+          if ! git push origin "HEAD:$branch"; then echo "현재 체크아웃 브랜치 push 실패 — 재기반 없이 중단"; exit 1; fi
+          echo "비밀값 제거 후 실행 기록 저장 완료"

@@ -1,0 +1,101 @@
+# 자동 생성: tools/make_runner.py (원본 Stock/.github/workflows/collect_status.yml) — 직접 고치지 말 것
+name: 캐시 수집 상태 생성 (수동)
+
+on:
+  workflow_dispatch:
+    inputs:
+      code_ref:
+        description: "가져올 Stock 브랜치"
+        required: false
+        default: "claude/20261206-time-display"
+      mode:
+        description: "describe=구조만 확인(업로드 없음), generate=상태 JSON 생성·Release 업로드"
+        required: false
+        default: "describe"
+        type: choice
+        options: [describe, generate]
+
+
+concurrency:
+  group: collect-status
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+defaults:
+
+  run:
+    shell: bash --noprofile --norc -c "bash --noprofile --norc -eo pipefail {0} >> /tmp/run.log 2>&1"
+
+jobs:
+
+  collect-status:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: suoarman-cpu/Stock
+          token: ${{ secrets.STOCK_TOKEN }}
+          ref: ${{ inputs.code_ref || 'claude/20261206-time-display' }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: 의존성 설치
+        run: pip install -q pandas
+      - name: 백테스트 캐시 복원
+        run: bash tools/cache_restore.sh
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+      - name: 구조 확인 (describe)
+        if: ${{ inputs.mode != 'generate' }}
+        run: |
+          DAY="$(TZ=Asia/Seoul date +%Y%m%d)"
+          mkdir -p results
+          python -u tools/collect_status.py --describe > "results/collect_status_describe_${DAY}.json"
+          git config user.name "github-actions"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -- "results/collect_status_describe_${DAY}.json"
+          git commit -m "수집 상태 구조 확인 결과"
+          git push origin "HEAD:${{ inputs.code_ref || 'claude/20261206-time-display' }}"
+      - name: 수집 상태 JSON 생성
+        if: ${{ inputs.mode == 'generate' }}
+        run: |
+          DAY="$(TZ=Asia/Seoul date +%Y%m%d)"
+          python -u tools/collect_status.py --out "/tmp/collect_status_${DAY}.json"
+          echo "ASSET_PATH=/tmp/collect_status_${DAY}.json" >> "$GITHUB_ENV"
+          echo "ASSET_NAME=collect_status_${DAY}.json" >> "$GITHUB_ENV"
+        env:
+          TZ: Asia/Seoul
+      - name: learn-daily-store Release에 업로드
+        if: ${{ inputs.mode == 'generate' }}
+        run: gh release upload learn-daily-store "$ASSET_PATH#${ASSET_NAME}" --repo suoarman-cpu/Stock --clobber
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+      - name: 실행 기록 저장 (비공개 저장소에만)
+        if: always()
+        shell: bash
+        env:
+          STOCK_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+        run: |
+          set -euo pipefail
+          [ -f /tmp/run.log ] || { echo "실행 로그 없음"; exit 0; }
+          mkdir -p results/logs
+          tail -n 3000 /tmp/run.log > /tmp/run.log.tail
+          python tools/redact_run_log.py /tmp/run.log.tail > "results/logs/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.log"
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -- results/logs
+          if compgen -G "results/l_daily_report_*.json" > /dev/null; then
+            git add -- results/l_daily_report_*.json
+          fi
+          if git diff --cached --quiet; then echo "새 실행 기록 없음"; exit 0; fi
+          git commit -m "실행 기록"
+          branch=$(git branch --show-current)
+          if [ -z "$branch" ]; then echo "체크아웃 브랜치를 확인할 수 없어 기록 저장 실패"; exit 1; fi
+          if ! git push origin "HEAD:$branch"; then echo "현재 체크아웃 브랜치 push 실패 — 재기반 없이 중단"; exit 1; fi
+          echo "비밀값 제거 후 실행 기록 저장 완료"
