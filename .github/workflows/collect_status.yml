@@ -48,6 +48,12 @@ jobs:
         run: bash tools/cache_restore.sh
         env:
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+      - name: 시장지수 자산 내려받기 (bt-cache Release 별도 자산, 읽기 전용)
+        run: |
+          mkdir -p data/bt_cache
+          gh release download bt-cache --repo suoarman-cpu/Stock -p 'index_1001.pkl' -p 'index_2001.pkl' -D data/bt_cache --clobber || echo "지수 자산 내려받기 실패 — 확인 안 됨으로 처리"
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
       - name: 구조 확인 (describe)
         if: ${{ inputs.mode != 'generate' }}
         run: |
