@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       code_ref:
-        description: "가져올 Stock 브랜치 (첫 실행은 feat/kaggle-learn-daily)"
+        description: "가져올 Stock 브랜치 (기본: claude/20261205-learn-rebuild)"
         required: false
         default: "claude/20261205-learn-rebuild"
       rebuild_from:
