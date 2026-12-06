@@ -12,7 +12,7 @@ on:
       code_ref:
         description: "가져올 Stock 브랜치 (첫 실행은 feat/kaggle-learn-daily)"
         required: false
-        default: "main"
+        default: "claude/20261205-learn-rebuild"
       rebuild_from:
         description: "학습을 이 날짜(YYYY-MM-DD 거래일)부터 처음부터 다시 쌓기. 비워 두면 평소 이어받기. 기존 학습 저장소는 백업 Release 로 복사 뒤 교체"
         required: false
@@ -43,7 +43,7 @@ jobs:
         with:
           repository: suoarman-cpu/Stock
           token: ${{ secrets.STOCK_TOKEN }}
-          ref: ${{ inputs.code_ref || 'main' }}
+          ref: ${{ inputs.code_ref || 'claude/20261205-learn-rebuild' }}
 
       - name: Python 설정
         uses: actions/setup-python@v5
