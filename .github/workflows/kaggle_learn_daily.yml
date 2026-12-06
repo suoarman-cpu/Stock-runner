@@ -324,6 +324,13 @@ jobs:
               for p in sorted(reports.glob("l_daily_report_*.json")):
                   shutil.copy2(p, dst / f"learn_l_{p.name}")
           PY
+          # L pickle은 학습 저장소에만 보관하고, 예약 작업 전달용 요약 JSON은 러너에서 생성한다.
+          python kstock/learn/l_status.py \
+            --assets /tmp/learn_store/l \
+            --report-dir results \
+            --day "$TARGET_DATE" \
+            --out "/tmp/new_assets/learn_l_status_${TARGET_DATE}.json" \
+            || echo "L 상태 요약 생성 실패 — 학습 자산 업로드는 계속(요약은 확인 안 됨)"
           gh release view learn-daily-store -R suoarman-cpu/Stock \
             --json assets --jq '.assets[].name' >/tmp/existing_learn_assets.txt
           if [ -n "$REBUILD" ]; then
