@@ -106,27 +106,14 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
       - name: 실행 기록 저장 (비공개 저장소에만)
         if: always()
+        continue-on-error: true
         shell: bash
         env:
           STOCK_TOKEN: ${{ secrets.STOCK_TOKEN }}
           KRX_ID: ${{ secrets.KRX_ID }}
           KRX_PW: ${{ secrets.KRX_PW }}
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
-        run: |
-          set -euo pipefail
-          [ -f /tmp/run.log ] || { echo "실행 로그 없음"; exit 0; }
-          mkdir -p results/logs
-          tail -n 3000 /tmp/run.log > /tmp/run.log.tail
-          python tools/redact_run_log.py /tmp/run.log.tail > "results/logs/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.log"
-          git config user.name "github-actions"
-          git config user.email "github-actions@users.noreply.github.com"
-          git add -- results/logs
-          if compgen -G "results/l_daily_report_*.json" > /dev/null; then
-            git add -- results/l_daily_report_*.json
-          fi
-          if git diff --cached --quiet; then echo "새 실행 기록 없음"; exit 0; fi
-          git commit -m "실행 기록"
-          branch=$(git branch --show-current)
-          if [ -z "$branch" ]; then echo "체크아웃 브랜치를 확인할 수 없어 기록 저장 실패"; exit 1; fi
-          if ! git push origin "HEAD:$branch"; then echo "현재 체크아웃 브랜치 push 실패 — 재기반 없이 중단"; exit 1; fi
-          echo "비밀값 제거 후 실행 기록 저장 완료"
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python tools/save_run_log.py

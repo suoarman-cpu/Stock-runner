@@ -1,0 +1,91 @@
+# 자동 생성: tools/make_runner.py (원본 Stock/.github/workflows/learn_recover.yml) — 직접 고치지 말 것
+name: 12-07 학습 산출물 복구
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_date:
+        description: "복구할 기준일 (YYYYMMDD)"
+        required: true
+        default: "20261207"
+        type: string
+      mode:
+        description: "describe는 계획만 출력, apply는 누락 자산 업로드"
+        required: true
+        default: "describe"
+        type: choice
+        options:
+          - describe
+          - apply
+
+
+concurrency:
+  group: learn-recover-${{ inputs.target_date }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+defaults:
+
+  run:
+    shell: bash --noprofile --norc -c "bash --noprofile --norc -eo pipefail {0} >> /tmp/run.log 2>&1"
+
+jobs:
+
+  recover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: suoarman-cpu/Stock
+          token: ${{ secrets.STOCK_TOKEN }}
+          ref: main
+
+      - name: Python 설정
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Kaggle CLI 설치
+        run: python -m pip install --disable-pip-version-check kaggle==2.2.5 numpy pandas
+
+      - name: 기존 Notebook 산출물 회수 및 복구 계획
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          STOCK_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          TARGET_DATE: ${{ inputs.target_date }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+          python tools/recover_learn_release.py \
+            --target-date "$TARGET_DATE" \
+            --mode "$MODE" \
+            --repo-root .
+
+      - name: 임시 자료 정리
+        if: always()
+        run: rm -rf /tmp/learn-recover-*
+
+      - name: 운영 알림
+        if: always()
+        continue-on-error: true
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python tools/tg_notify.py "12-07 학습 산출물 복구" "${{ job.status }}" "${{ inputs.mode }}"
+      - name: 실행 기록 저장 (비공개 저장소에만)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        env:
+          STOCK_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python tools/save_run_log.py
