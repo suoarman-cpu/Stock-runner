@@ -39,15 +39,15 @@ jobs:
       - name: 의존성 설치
         run: pip install -q pykrx pandas requests
       - name: 수집 시험
-        run: python -u tools/krx_probe.py round3
+        run: python -u tools/krx_probe.py round4
         env:
           KRX_ID: ${{ secrets.KRX_ID }}
           KRX_PW: ${{ secrets.KRX_PW }}
       - name: 상장폐지 원본을 비공개 Release 에 보관
         run: |
           DAY="$(TZ=Asia/Seoul date +%Y%m%d)"
-          if [ -f /tmp/krx_delist.json ]; then
-            gh release upload learn-daily-store "/tmp/krx_delist.json#krx_delist_${DAY}.json" --repo suoarman-cpu/Stock --clobber
+          if [ -f /tmp/krx_screens.json ]; then
+            gh release upload learn-daily-store "/tmp/krx_screens.json#krx_screens_${DAY}.json" --repo suoarman-cpu/Stock --clobber
           else
             echo "원본 파일 없음 — 업로드 생략"
           fi
