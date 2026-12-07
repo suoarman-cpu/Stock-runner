@@ -43,11 +43,15 @@ jobs:
         if: ${{ github.event_name == 'workflow_run' }}
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          repository: suoarman-cpu/Stock
+          token: ${{ secrets.STOCK_TOKEN }}
+          ref: main
       - name: 수동 지정 브랜치 체크아웃
         if: ${{ github.event_name == 'workflow_dispatch' }}
         uses: actions/checkout@v4
         with:
+          repository: suoarman-cpu/Stock
+          token: ${{ secrets.STOCK_TOKEN }}
           ref: ${{ inputs.code_ref || 'main' }}
       - uses: actions/setup-python@v5
         with:
