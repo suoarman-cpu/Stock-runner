@@ -39,7 +39,7 @@ jobs:
       - name: 의존성 설치
         run: pip install -q pykrx pandas requests
       - name: 수집 시험
-        run: python -u tools/krx_probe.py
+        run: python -u tools/krx_probe.py round2
         env:
           KRX_ID: ${{ secrets.KRX_ID }}
           KRX_PW: ${{ secrets.KRX_PW }}
