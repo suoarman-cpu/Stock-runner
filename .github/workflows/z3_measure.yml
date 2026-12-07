@@ -37,7 +37,7 @@ jobs:
         with:
           python-version: "3.11"
       - name: 의존성 설치
-        run: pip install -q -r requirements.txt
+        run: pip install -q -r requirements.txt psutil
       - name: 캐시 복원
         run: bash tools/cache_restore.sh
         env:
