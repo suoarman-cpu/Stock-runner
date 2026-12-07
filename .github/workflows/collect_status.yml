@@ -1,13 +1,17 @@
 # 자동 생성: tools/make_runner.py (원본 Stock/.github/workflows/collect_status.yml) — 직접 고치지 말 것
-name: 캐시 수집 상태 생성 (수동)
+name: 캐시 수집 상태 생성
 
 on:
+  workflow_run:
+    workflows: ["C0 매일 추천 (암호문만 올림)"]
+    types: [completed]
+
   workflow_dispatch:
     inputs:
       code_ref:
         description: "가져올 Stock 브랜치"
         required: false
-        default: "claude/20261206-time-display"
+        default: "main"
       mode:
         description: "describe=구조만 확인(업로드 없음), generate=상태 JSON 생성·Release 업로드"
         required: false
@@ -31,14 +35,20 @@ defaults:
 jobs:
 
   collect-status:
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - name: C0 실행 커밋 체크아웃
+        if: ${{ github.event_name == 'workflow_run' }}
+        uses: actions/checkout@v4
         with:
-          repository: suoarman-cpu/Stock
-          token: ${{ secrets.STOCK_TOKEN }}
-          ref: ${{ inputs.code_ref || 'claude/20261206-time-display' }}
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - name: 수동 지정 브랜치 체크아웃
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.code_ref || 'main' }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -55,7 +65,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
       - name: 구조 확인 (describe)
-        if: ${{ inputs.mode != 'generate' }}
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode != 'generate' }}
         run: |
           DAY="$(TZ=Asia/Seoul date +%Y%m%d)"
           mkdir -p results
@@ -64,18 +74,21 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add -- "results/collect_status_describe_${DAY}.json"
           git commit -m "수집 상태 구조 확인 결과"
-          git push origin "HEAD:${{ inputs.code_ref || 'claude/20261206-time-display' }}"
+          git push origin "HEAD:${{ inputs.code_ref || 'main' }}"
       - name: 수집 상태 JSON 생성
-        if: ${{ inputs.mode == 'generate' }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.mode == 'generate') || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success') }}
         run: |
-          DAY="$(TZ=Asia/Seoul date +%Y%m%d)"
-          python -u tools/collect_status.py --out "/tmp/collect_status_${DAY}.json"
-          echo "ASSET_PATH=/tmp/collect_status_${DAY}.json" >> "$GITHUB_ENV"
-          echo "ASSET_NAME=collect_status_${DAY}.json" >> "$GITHUB_ENV"
+          mkdir -p /tmp/collect-status
+          python -u tools/collect_status.py --out-dir /tmp/collect-status --clobber --include-schedules
+          ASSET_PATH="$(find /tmp/collect-status -maxdepth 1 -type f -name 'collect_status_*.json' -print -quit)"
+          [ -n "$ASSET_PATH" ] || { echo "기준일 수집 상태 파일 생성 실패"; exit 1; }
+          echo "ASSET_PATH=$ASSET_PATH" >> "$GITHUB_ENV"
+          echo "ASSET_NAME=$(basename "$ASSET_PATH")" >> "$GITHUB_ENV"
         env:
           TZ: Asia/Seoul
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
       - name: learn-daily-store Release에 업로드
-        if: ${{ inputs.mode == 'generate' }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.mode == 'generate') || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success') }}
         run: gh release upload learn-daily-store "$ASSET_PATH#${ASSET_NAME}" --repo suoarman-cpu/Stock --clobber
         env:
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
