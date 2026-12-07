@@ -1,0 +1,88 @@
+# 자동 생성: tools/make_runner.py (원본 Stock/.github/workflows/fin_v3_build.yml) — 직접 고치지 말 것
+name: 재무 fin_v3 생성 (수동)
+
+on:
+  workflow_dispatch:
+    inputs:
+      code_ref:
+        description: "가져올 Stock 브랜치"
+        required: false
+        default: "main"
+
+
+concurrency:
+  group: bt-cache
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+defaults:
+
+  run:
+    shell: bash --noprofile --norc -c "bash --noprofile --norc -eo pipefail {0} >> /tmp/run.log 2>&1"
+
+jobs:
+
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: suoarman-cpu/Stock
+          token: ${{ secrets.STOCK_TOKEN }}
+          ref: ${{ inputs.code_ref || 'main' }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: 의존성 설치
+        run: pip install -q -r requirements.txt
+      - name: 캐시 복원
+        run: bash tools/cache_restore.sh
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+      - name: fin_v3 생성
+        run: python -I tools/fin_extend_from_raw.py
+      - name: 세 계정 채움 비율 (종목코드·값 출력 없음)
+        run: |
+          python -I - <<'PY'
+          import pandas as pd
+          f = pd.read_pickle("data/bt_cache/v2/fin_v3.pkl")
+          print("행수", len(f), "열", list(f.columns))
+          for c in ("유동자산", "유동부채", "이익잉여금"):
+              print(c, "채움 비율", round(float(f[c].notna().mean()), 4))
+          g = f.groupby("연도")[["유동자산", "유동부채", "이익잉여금"]].agg(lambda s: round(float(s.notna().mean()), 3))
+          print(g.to_string())
+          PY
+      - name: fin_v3 를 비공개 Release 에 보관
+        run: |
+          gh release upload fin-check data/bt_cache/v2/fin_v3.pkl --repo suoarman-cpu/Stock --clobber
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+      - name: 실행 기록 저장 (비공개 저장소에만)
+        if: always()
+        shell: bash
+        env:
+          STOCK_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+        run: |
+          set -euo pipefail
+          [ -f /tmp/run.log ] || { echo "실행 로그 없음"; exit 0; }
+          mkdir -p results/logs
+          tail -n 3000 /tmp/run.log > /tmp/run.log.tail
+          python tools/redact_run_log.py /tmp/run.log.tail > "results/logs/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.log"
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -- results/logs
+          if compgen -G "results/l_daily_report_*.json" > /dev/null; then
+            git add -- results/l_daily_report_*.json
+          fi
+          if git diff --cached --quiet; then echo "새 실행 기록 없음"; exit 0; fi
+          git commit -m "실행 기록"
+          branch=$(git branch --show-current)
+          if [ -z "$branch" ]; then echo "체크아웃 브랜치를 확인할 수 없어 기록 저장 실패"; exit 1; fi
+          if ! git push origin "HEAD:$branch"; then echo "현재 체크아웃 브랜치 push 실패 — 재기반 없이 중단"; exit 1; fi
+          echo "비밀값 제거 후 실행 기록 저장 완료"
