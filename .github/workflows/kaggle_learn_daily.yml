@@ -377,6 +377,14 @@ jobs:
                  /tmp/existing_learn_assets.txt /tmp/learn_backup_tag.txt \
                  /tmp/learn_tests.log \
                  kstock/work
+
+      - name: 운영 알림 (텔레그램, 종목·점수 없음)
+        if: always()
+        continue-on-error: true
+        run: python3 tools/tg_notify.py "Kaggle 매일 학습" "${{ job.status }}"
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
       - name: 실행 기록 저장 (비공개 저장소에만)
         if: always()
         shell: bash
