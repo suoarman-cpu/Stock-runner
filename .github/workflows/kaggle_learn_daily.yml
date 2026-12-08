@@ -187,6 +187,7 @@ jobs:
           PY
 
       - name: 목표일 확인 및 보관된 추천 목록 대조
+        id: extract
         env:
           REBUILD: ${{ inputs.rebuild_from || '' }}
         run: |
@@ -219,6 +220,7 @@ jobs:
             }
 
       - name: 가짜 자료 시험
+        if: steps.extract.outputs.no_work != 'true'
         run: |
           python - <<'PY'
           import pytest
@@ -258,6 +260,7 @@ jobs:
           PY
 
       - name: 학습 실행 (Kaggle 또는 러너 로컬)
+        if: steps.extract.outputs.no_work != 'true'
         id: learn
         timeout-minutes: 65
         continue-on-error: true
@@ -289,13 +292,13 @@ jobs:
           exit $rc
 
       - name: Kaggle 단계 실패·시간 초과 결과 처리
-        if: always() && steps.learn.outcome != 'success'
+        if: always() && steps.extract.outputs.no_work != 'true' && steps.learn.outcome != 'success' && steps.learn.outputs.no_work != 'true'
         run: |
           echo '{"상태":"갱신 전","사유":"Kaggle 단계 실패 또는 시간 제한 초과"}'
           exit 1
 
       - name: 완료된 날짜만 비공개 Stock Release에 추가
-        if: steps.learn.outcome == 'success' && inputs.dry_run_last_day != 'true' && inputs.local_run != 'true'
+        if: steps.extract.outputs.no_work != 'true' && steps.learn.outcome == 'success' && steps.learn.outputs.no_work != 'true' && inputs.dry_run_last_day != 'true' && inputs.local_run != 'true'
         env:
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
           REBUILD: ${{ inputs.rebuild_from || '' }}
@@ -484,7 +487,7 @@ jobs:
       - name: 운영 알림 (텔레그램, 종목·점수 없음)
         if: always()
         continue-on-error: true
-        run: python3 tools/tg_notify.py "Kaggle 매일 학습" "${{ job.status }}"
+        run: python3 tools/tg_notify.py "Kaggle 매일 학습" "${{ (steps.extract.outputs.no_work == 'true' || steps.learn.outputs.no_work == 'true') && '건너뜀(새 거래일 없음)' || job.status }}"
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
