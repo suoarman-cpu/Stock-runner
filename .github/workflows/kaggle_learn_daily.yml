@@ -375,7 +375,10 @@ jobs:
               # 대상 날짜 파일만 제외: 이름이 `_<날짜>.확장자` 로 끝나는 것
               case "$sb" in *_"$TARGET_DATE".*|learn_"$TARGET_DATE"_*) continue;; esac
               case "$sb" in learn_l_L_._V2.*) alias_seeded=$((alias_seeded+1));; esac
-              gh release upload "$STORE_TAG" "$sf#$sb" -R suoarman-cpu/Stock >/dev/null 2>&1 || { echo "시험 Release 시드 업로드 실패"; exit 1; }
+              if ! gh release upload "$STORE_TAG" "$sf#$sb" -R suoarman-cpu/Stock >/dev/null 2>/tmp/seed_err.txt; then
+                echo "시험 Release 시드 업로드 실패: 파일=$sb 성공=${seeded}개 크기=$(stat -c %s "$sf") 오류=$(python tools/redact_run_log.py /tmp/seed_err.txt | head -c 400)"
+                exit 1
+              fi
               seeded=$((seeded+1))
             done
             echo "시험 Release 시드 업로드: ${seeded}개 (과거 전체 모델 ${alias_seeded}개)"
