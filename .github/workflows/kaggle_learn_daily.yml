@@ -359,11 +359,66 @@ jobs:
             echo '{"상태":"갱신 전","사유":"Kaggle 완료 결과 확인 안 됨"}'
             exit 0
           }
-          gh release view "$STORE_TAG" -R suoarman-cpu/Stock >/dev/null 2>&1 || \
-            gh release create "$STORE_TAG" \
+          timeout 60 gh release view "$STORE_TAG" -R suoarman-cpu/Stock >/dev/null 2>&1 || \
+            timeout 120 gh release create "$STORE_TAG" \
               -R suoarman-cpu/Stock \
               --title "비공개 학습 저장소" \
               --notes "날짜별 학습 기록. 종목 정보 포함, 비공개 저장 전용."
+          resolve_release_asset() {
+            python - "$1" /tmp/learn_asset_names_now.txt <<'PY'
+          import re, sys
+          candidate, names_file = sys.argv[1:]
+          names = [line.rstrip("\n") for line in open(names_file, encoding="utf-8")]
+          if candidate in names:
+              print(candidate)
+              raise SystemExit(0)
+          match = re.fullmatch(r"learn_l_L_전체_(V2\.\d+)_(\d{8})\.pkl", candidate)
+          if match:
+              version, day = match.groups()
+              aliases = [name for name in names if re.fullmatch(
+                  rf"learn_l_L_\._{re.escape(version)}_{day}\.pkl", name
+              )]
+              if len(aliases) == 1:
+                  print(aliases[0])
+              elif len(aliases) > 1:
+                  print("__AMBIGUOUS__")
+          PY
+          }
+          # 업로드 재시도(최대 3회). 2회차부터는 먼저 자산이 서버에 이미 올라갔는지 확인해, 올라갔으면 다시 올리지 않고
+          # 뒤의 재다운로드 SHA256 대조에 맡긴다(올라갔지만 클라이언트만 오류를 본 경우의 '이미 존재' 실패 방지).
+          upload_retry() {
+            local i
+            for i in 1 2 3; do
+              if [ "$i" -gt 1 ]; then
+                if timeout 60 gh api "repos/suoarman-cpu/Stock/releases/tags/${STORE_TAG}" --jq '.assets[].name' > /tmp/learn_asset_names_now.txt 2>/dev/null; then
+                  m=$(resolve_release_asset "$2")
+                  if [ -n "$m" ] && [ "$m" != "__AMBIGUOUS__" ]; then
+                    echo "업로드 재시도 중 서버에 이미 있음 확인: 파일=$2 (SHA256 대조로 넘김)"
+                    return 0
+                  fi
+                fi
+              fi
+              if timeout 300 gh release upload "$STORE_TAG" "$1#$2" -R suoarman-cpu/Stock \
+                  >/tmp/learn_upload_stdout.txt 2>/tmp/learn_upload_error_raw.txt; then
+                return 0
+              fi
+              echo "업로드 실패 ${i}/3: 파일=$2"
+              [ "$i" -lt 3 ] && sleep "$(python -c "print(${i}*float('${RETRY_BASE:-10}'))")"
+            done
+            return 1
+          }
+          # 시드 자산 검증: 서버에 올라간 바이트를 다시 내려받아 원본과 SHA256 대조(업로드 직후·재시도 중 '이미 있음' 모두 동일 적용).
+          verify_seed() {
+            local m d
+            timeout 60 gh api "repos/suoarman-cpu/Stock/releases/tags/${STORE_TAG}" --jq '.assets[].name' > /tmp/learn_asset_names_now.txt 2>/dev/null || { echo "시드 검증 실패(자산 목록 조회): 파일=$2"; return 1; }
+            m=$(resolve_release_asset "$2")
+            if [ -z "$m" ] || [ "$m" = "__AMBIGUOUS__" ]; then echo "시드 검증 실패(서버 자산 이름 확인): 파일=$2"; return 1; fi
+            d=/tmp/learn_verify_seed
+            rm -rf "$d"; mkdir -p "$d"
+            timeout 300 gh release download "$STORE_TAG" -R suoarman-cpu/Stock --pattern "$m" --dir "$d" >/dev/null 2>&1 || { echo "시드 검증 실패(재다운로드): 파일=$2"; return 1; }
+            if [ "$(sha256sum "$1" | cut -d' ' -f1)" != "$(sha256sum "$d/$m" | cut -d' ' -f1)" ]; then echo "시드 SHA256 불일치: 파일=$2"; return 1; fi
+            return 0
+          }
           if [ "$REHEARSAL" = "true" ]; then
             # 시험 Release 에 운영 자산 복사본을 미리 채운다(대상 날짜 파일 제외) → 과거 버전 별칭·SHA256 경로가 실제 GitHub 로 지나간다.
             seeded=0
@@ -375,10 +430,11 @@ jobs:
               # 대상 날짜 파일만 제외: 이름이 `_<날짜>.확장자` 로 끝나는 것
               case "$sb" in *_"$TARGET_DATE".*|learn_"$TARGET_DATE"_*) continue;; esac
               case "$sb" in learn_l_L_._V2.*) alias_seeded=$((alias_seeded+1));; esac
-              if ! gh release upload "$STORE_TAG" "$sf#$sb" -R suoarman-cpu/Stock >/dev/null 2>/tmp/seed_err.txt; then
-                echo "시험 Release 시드 업로드 실패: 파일=$sb 성공=${seeded}개 크기=$(stat -c %s "$sf") 오류=$(python tools/redact_run_log.py /tmp/seed_err.txt | head -c 400)"
+              if ! upload_retry "$sf" "$sb"; then
+                echo "시험 Release 시드 업로드 실패: 파일=$sb 성공=${seeded}개 크기=$(stat -c %s "$sf") 오류=$(python tools/redact_run_log.py /tmp/learn_upload_error_raw.txt | head -c 400)"
                 exit 1
               fi
+              verify_seed "$sf" "$sb" || exit 1
               seeded=$((seeded+1))
             done
             echo "시험 Release 시드 업로드: ${seeded}개 (과거 전체 모델 ${alias_seeded}개)"
@@ -434,40 +490,20 @@ jobs:
             --day "$TARGET_DATE" \
             --out "/tmp/new_assets/learn_easy_${TARGET_DATE}.json" \
             || echo '{"상태":"갱신 전","사유":"한눈에 보기 생성 명령 실패"}'
-          gh release view "$STORE_TAG" -R suoarman-cpu/Stock \
+          timeout 60 gh release view "$STORE_TAG" -R suoarman-cpu/Stock \
             --json assets --jq '.assets[].name' >/tmp/existing_learn_assets.txt
           if [ -n "$REBUILD" ]; then
             # 백업 Release 가 있어야만 옛 학습 기록(learn_*)을 교체한다. 추천 평문(picks_plain_*)은 건드리지 않는다.
             test -s /tmp/learn_backup_tag.txt || { echo '{"상태":"중단","사유":"백업 Release 확인 안 됨"}'; exit 1; }
             BK=$(cat /tmp/learn_backup_tag.txt)
-            gh release view "$BK" -R suoarman-cpu/Stock >/dev/null
+            timeout 60 gh release view "$BK" -R suoarman-cpu/Stock >/dev/null
             for n in $(grep -E '^learn_' /tmp/existing_learn_assets.txt | grep -v '^learn_l_'); do
-              gh release delete-asset "$STORE_TAG" "$n" -R suoarman-cpu/Stock -y
+              timeout 120 gh release delete-asset "$STORE_TAG" "$n" -R suoarman-cpu/Stock -y
             done
             grep -E '^learn_l_' /tmp/existing_learn_assets.txt > /tmp/existing_learn_assets.keep || true
             mv /tmp/existing_learn_assets.keep /tmp/existing_learn_assets.txt
           fi
           : > /tmp/learn_upload_failures.txt
-          resolve_release_asset() {
-            python - "$1" /tmp/learn_asset_names_now.txt <<'PY'
-          import re, sys
-          candidate, names_file = sys.argv[1:]
-          names = [line.rstrip("\n") for line in open(names_file, encoding="utf-8")]
-          if candidate in names:
-              print(candidate)
-              raise SystemExit(0)
-          match = re.fullmatch(r"learn_l_L_전체_(V2\.\d+)_(\d{8})\.pkl", candidate)
-          if match:
-              version, day = match.groups()
-              aliases = [name for name in names if re.fullmatch(
-                  rf"learn_l_L_\._{re.escape(version)}_{day}\.pkl", name
-              )]
-              if len(aliases) == 1:
-                  print(aliases[0])
-              elif len(aliases) > 1:
-                  print("__AMBIGUOUS__")
-          PY
-          }
           for f in /tmp/new_assets/*; do
             [ -f "$f" ] || continue
             b=$(basename "$f")
@@ -477,7 +513,7 @@ jobs:
               continue
             fi
 
-            if ! gh api "repos/suoarman-cpu/Stock/releases/tags/${STORE_TAG}" \
+            if ! timeout 60 gh api "repos/suoarman-cpu/Stock/releases/tags/${STORE_TAG}" \
                 --jq '.assets[].name' > /tmp/learn_asset_names_now.txt 2>/tmp/learn_asset_query_error.txt; then
               safe=$(python tools/redact_run_log.py /tmp/learn_asset_query_error.txt)
               printf '파일=%s 오류=Release 자산 목록 조회 실패: %s\n' "$b" "$safe" >> /tmp/learn_upload_failures.txt
@@ -502,15 +538,14 @@ jobs:
               continue
             fi
 
-            if ! gh release upload "$STORE_TAG" "$f#$b" -R suoarman-cpu/Stock \
-                >/tmp/learn_upload_stdout.txt 2>/tmp/learn_upload_error_raw.txt; then
+            if ! upload_retry "$f" "$b"; then
               safe=$(python tools/redact_run_log.py /tmp/learn_upload_error_raw.txt)
               printf '파일=%s 오류=%s\n' "$b" "$safe" >> /tmp/learn_upload_failures.txt
               continue
             fi
 
             # 업로드 후에도 정규화된 이름을 허용하되 실제 내려받은 바이트의 SHA256을 대조한다.
-            if ! gh api "repos/suoarman-cpu/Stock/releases/tags/${STORE_TAG}" \
+            if ! timeout 60 gh api "repos/suoarman-cpu/Stock/releases/tags/${STORE_TAG}" \
                 --jq '.assets[].name' > /tmp/learn_asset_names_now.txt 2>/tmp/learn_asset_query_error.txt; then
               safe=$(python tools/redact_run_log.py /tmp/learn_asset_query_error.txt)
               printf '파일=%s 오류=업로드 후 자산 목록 조회 실패: %s\n' "$b" "$safe" >> /tmp/learn_upload_failures.txt
@@ -524,7 +559,7 @@ jobs:
             verify_dir="/tmp/learn_verify_${GITHUB_RUN_ID}_${GITHUB_RUN_ATTEMPT}"
             rm -rf "$verify_dir"
             mkdir -p "$verify_dir"
-            if ! gh release download "$STORE_TAG" -R suoarman-cpu/Stock \
+            if ! timeout 300 gh release download "$STORE_TAG" -R suoarman-cpu/Stock \
                 --pattern "$verified_name" --dir "$verify_dir" \
                 >/tmp/learn_upload_stdout.txt 2>/tmp/learn_upload_error_raw.txt; then
               safe=$(python tools/redact_run_log.py /tmp/learn_upload_error_raw.txt)
@@ -557,7 +592,7 @@ jobs:
           case "$T" in learn-daily-store-test-[0-9]*) ;; *) echo "시험 태그 형식 오류"; exit 1;; esac
           # 조회 결과를 '있음 / 없음(404) / 조회 실패'로 구분한다. 조회 실패는 정리 실패다.
           probe() {
-            if gh api "repos/suoarman-cpu/Stock/$1" >/dev/null 2>/tmp/probe_err.txt; then
+            if timeout 60 gh api "repos/suoarman-cpu/Stock/$1" >/dev/null 2>/tmp/probe_err.txt; then
               echo present
             elif grep -q "404" /tmp/probe_err.txt; then
               echo absent
@@ -568,7 +603,7 @@ jobs:
           st=$(probe "releases/tags/$T")
           if [ "$st" = "error" ]; then echo "경고: 시험 Release 조회 실패(권한·네트워크) — 삭제 여부 확인 안 됨"; exit 1; fi
           if [ "$st" = "present" ]; then
-            gh release delete "$T" -R suoarman-cpu/Stock --cleanup-tag -y || { echo "경고: 시험 Release 삭제 실패 — 직접 지워야 함"; exit 1; }
+            timeout 120 gh release delete "$T" -R suoarman-cpu/Stock --cleanup-tag -y || { echo "경고: 시험 Release 삭제 실패 — 직접 지워야 함"; exit 1; }
           fi
           rs=$(probe "releases/tags/$T"); ts=$(probe "git/ref/tags/$T")
           if [ "$rs" != "absent" ] || [ "$ts" != "absent" ]; then
