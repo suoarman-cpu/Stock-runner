@@ -10,13 +10,15 @@ on:
         default: "20261207"
         type: string
       mode:
-        description: "describe는 계획만 출력, apply는 누락 자산 업로드"
+        description: "describe/apply: 기존 복구, recent-describe/recent-apply: 최근형 최신 모델 원본만 회수(전체형은 건드리지 않음)"
         required: true
         default: "describe"
         type: choice
         options:
           - describe
           - apply
+          - recent-describe
+          - recent-apply
 
 
 concurrency:
@@ -60,10 +62,19 @@ jobs:
           MODE: ${{ inputs.mode }}
         run: |
           set -euo pipefail
-          python tools/recover_learn_release.py \
-            --target-date "$TARGET_DATE" \
-            --mode "$MODE" \
-            --repo-root .
+          case "$MODE" in
+            recent-describe|recent-apply)
+              python tools/recover_recent_model.py \
+                --target-date "$TARGET_DATE" \
+                --mode "${MODE#recent-}"
+              ;;
+            *)
+              python tools/recover_learn_release.py \
+                --target-date "$TARGET_DATE" \
+                --mode "$MODE" \
+                --repo-root .
+              ;;
+          esac
 
       - name: 임시 자료 정리
         if: always()

@@ -140,7 +140,7 @@ jobs:
             fi
           fi
           python - <<'PY'
-          import pathlib, re, shutil
+          import pathlib, pickle, re, shutil, sys
           src = pathlib.Path("/tmp/learn_assets")
           dst = pathlib.Path("/tmp/learn_store") / "l"
           dst.mkdir(parents=True, exist_ok=True)
@@ -154,14 +154,31 @@ jobs:
           # 상태 스냅샷이 있어야만 L 자산 묶음을 복원한다.
           # 업로드 도중 중단되어 스냅샷이 없는 부분 자산은 재생성하게 둔다.
           if states:
+              sys.path.insert(0, "kaggle/learn_daily")
+              from l_asset_names import restore_name, state_files
               latest_day, latest_state = sorted(states)[-1]
+              known = state_files(pickle.loads(latest_state.read_bytes()))
               for p in assets:
                   name = p.name[len("learn_l_"):]
                   if name.startswith("state_") or name.startswith("l_daily_report_"):
                       continue
                   dated = re.search(r"_(\d{8})\.(?:pkl|json)$", name)
                   if dated and dated.group(1) <= latest_day:
-                      shutil.copy2(p, dst / name)
+                      real = restore_name(name)
+                      if real != name and real not in known:
+                          print(f"복원 제외(상태 스냅샷에 없는 모델 파일): {name}")
+                          continue
+                      shutil.copy2(p, dst / real)
+              st = pickle.loads(latest_state.read_bytes())
+              latest = {v[-1]["파일"] for v in (st.get("버전") or {}).values() if v}
+              miss_latest = sorted(n for n in latest if not (dst / n).is_file())
+              if miss_latest:
+                  print("L 상태 스냅샷의 종류별 최신 모델 파일이 Release 에 없음 — 복원 중단:", ", ".join(miss_latest))
+                  raise SystemExit(1)
+              miss_old = sorted(n for n in known - latest if not (dst / n).is_file())
+              if miss_old:
+                  kinds = {k: sorted(int(m.group(1)) for n in miss_old if n.startswith(f"L_{k}_") for m in [re.search(r"_V2\.(\d+)_", n)] if m) for k in ("전체", "최근")}
+                  print("경고: 과거 버전 모델 파일 누락(추천 계산에는 쓰이지 않음, 이력 누락) — " + ", ".join(f"{k} {len(v)}개(V2.{v[0]}~V2.{v[-1]})" for k, v in kinds.items() if v))
               shutil.copy2(latest_state, dst / "l_state.pkl")
           PY
 
@@ -314,7 +331,7 @@ jobs:
               --notes "날짜별 학습 기록. 종목 정보 포함, 비공개 저장 전용."
           mkdir -p /tmp/new_assets
           python - <<'PY'
-          import pathlib, shutil
+          import pathlib, shutil, sys
           src = pathlib.Path("/tmp/learn_store")
           dst = pathlib.Path("/tmp/new_assets")
           for day in sorted((src / "days").iterdir()):
@@ -327,7 +344,11 @@ jobs:
           for p in list((src / "status").glob("learn_status_*.json")) + list((src / "status").glob("learn_tables_*.json")):
               shutil.copy2(p, dst / p.name)
           for p in sorted((src / "cond").glob("cond_*.pkl")) if (src / "cond").is_dir() else []:
+              if p.name == "cond_state.pkl":
+                  continue  # 날짜 없는 사본은 매번 달라져 기존 자산과 충돌한다. 날짜 붙은 cond_state_*.pkl 만 올린다.
               shutil.copy2(p, dst / f"learn_{p.name}")
+          sys.path.insert(0, "kaggle/learn_daily")
+          from l_asset_names import release_name
           ldir = src / "l"
           if ldir.is_dir():
               for p in sorted(ldir.iterdir()):
@@ -336,7 +357,7 @@ jobs:
                   if p.name == "l_state.pkl":
                       shutil.copy2(p, dst / f"learn_l_state_{__import__('os').environ['TARGET_DATE']}.pkl")
                   else:
-                      shutil.copy2(p, dst / f"learn_l_{p.name}")
+                      shutil.copy2(p, dst / release_name(f"learn_l_{p.name}"))
           reports = pathlib.Path("results")
           if reports.is_dir():
               for p in sorted(reports.glob("l_daily_report_*.json")):
@@ -377,11 +398,11 @@ jobs:
           if candidate in names:
               print(candidate)
               raise SystemExit(0)
-          match = re.fullmatch(r"learn_l_L_(?:전체|최근)_(V2\.\d+)_(\d{8})\.pkl", candidate)
+          match = re.fullmatch(r"learn_l_L_전체_(V2\.\d+)_(\d{8})\.pkl", candidate)
           if match:
               version, day = match.groups()
               aliases = [name for name in names if re.fullmatch(
-                  rf"learn_l_L_.*_{re.escape(version)}_{day}\.pkl", name
+                  rf"learn_l_L_\._{re.escape(version)}_{day}\.pkl", name
               )]
               if len(aliases) == 1:
                   print(aliases[0])
