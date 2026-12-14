@@ -72,6 +72,13 @@ jobs:
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
       - name: 재무 점수 만들기
         run: python -u tools/chs_score.py score
+      - name: 재무점수 만들기 (추천 화면용 — 실패하면 점수만 빠지고 추천은 그대로)
+        continue-on-error: true
+        run: timeout 15m python -u tools/fin_score_daily.py
+        env:
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
       - name: 이미 올라간 파일 목록
         run: |
           gh api repos/suoarman-cpu/Stock/releases/tags/t3-daily --jq '.assets[].name' > /tmp/existing.txt || : > /tmp/existing.txt
@@ -142,7 +149,7 @@ jobs:
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
       - name: 임시 폴더 삭제
         if: always()
-        run: rm -rf /tmp/t3out /tmp/existing.txt /tmp/picks_keep kstock/work
+        run: rm -rf /tmp/t3out /tmp/existing.txt /tmp/picks_keep /tmp/finscore.json kstock/work
 
       - name: 운영 알림 (텔레그램, 종목·점수 없음)
         if: always()
