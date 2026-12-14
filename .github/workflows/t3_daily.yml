@@ -119,6 +119,27 @@ jobs:
         run: |
           S=$(ls /tmp/t3out/status_*.json 2>/dev/null | head -1); [ -n "$S" ] || { echo "상태 파일 없음 — 작업 실패 표시"; exit 1; }
           python3 -c "import json,sys;st=json.load(open('$S',encoding='utf-8'))['상태'];print('추천 상태:',st);sys.exit(0 if st in ('정상','이미있음') else 1)"
+      - name: 수급·지수·공매도 매일 받기 (실패해도 추천은 영향 없음 — 오류면 이번 받은 분만 건너뜀)
+        id: coll
+        if: always()
+        continue-on-error: true
+        run: |
+          FAIL=0
+          timeout 25m python -u tools/index_save.py || { echo "지수 받기 실패"; FAIL=1; }
+          timeout 15m python -u tools/flows_incremental.py || { echo "수급 받기 실패"; FAIL=1; }
+          SHARD=0 NSHARD=1 SHORT_MIN=10 timeout 15m python -u tools/short_shard.py || { echo "공매도 받기 실패"; FAIL=1; }
+          python -u tools/short_shard.py merge || { echo "공매도 합치기 실패"; FAIL=1; }
+          exit $FAIL
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
+      - name: 수급·지수·공매도 저장
+        if: always() && steps.coll.outcome != 'skipped'
+        continue-on-error: true
+        run: bash tools/cache_save.sh
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
       - name: 임시 폴더 삭제
         if: always()
         run: rm -rf /tmp/t3out /tmp/existing.txt /tmp/picks_keep kstock/work
