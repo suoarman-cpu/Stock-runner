@@ -29,6 +29,10 @@ on:
         description: "V3(5일 정답) 학습을 이번 실행에 포함(1). 비우면 저장소 변수 L5_ENABLED 를 따름"
         required: false
         default: ""
+      l5_backfill:
+        description: "V3 채우기: dry_run_last_day=true 와 함께, 운영 Release 에 새 자산만 추가(기존 자산은 덮어쓰지 않고 SHA256 대조만). 'true' 일 때만 동작"
+        required: false
+        default: ""
       local_run:
         description: "Kaggle 제출 없이 준비 입력 사본으로 러너에서 Notebook 학습 경로 실행"
         required: false
@@ -381,7 +385,7 @@ jobs:
           exit 1
 
       - name: 완료된 날짜만 비공개 Stock Release에 추가
-        if: steps.extract.outputs.no_work != 'true' && steps.learn.outcome == 'success' && steps.learn.outputs.no_work != 'true' && (inputs.dry_run_last_day != 'true' || inputs.rehearsal_upload == 'true') && inputs.local_run != 'true'
+        if: steps.extract.outputs.no_work != 'true' && steps.learn.outcome == 'success' && steps.learn.outputs.no_work != 'true' && ((inputs.dry_run_last_day != 'true' || inputs.rehearsal_upload == 'true') && inputs.local_run != 'true' || inputs.l5_backfill == 'true' && inputs.dry_run_last_day == 'true' && inputs.rehearsal_upload != 'true')
         env:
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
           REBUILD: ${{ inputs.rebuild_from || '' }}
