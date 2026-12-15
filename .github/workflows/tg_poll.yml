@@ -67,6 +67,13 @@ jobs:
           for f in data/tg_offset.txt data/watchlist.csv data/watch_state.json results/bot_last.txt; do [ -f "$f" ] && git add "$f"; done; true
           git commit -m "텔레그램 메시지 처리" || true
           git pull --rebase -X theirs --autostash origin main && git push || true
+      - name: 실패 알림 (텔레그램, 메시지 내용 없음)
+        if: failure()
+        continue-on-error: true
+        run: python3 tools/tg_notify.py "텔레그램 확인" "failure" "서버 실행 실패"
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
       - name: 실행 기록 저장 (비공개 저장소에만)
         if: always()
         continue-on-error: true
