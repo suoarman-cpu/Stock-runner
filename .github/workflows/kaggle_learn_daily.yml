@@ -351,7 +351,7 @@ jobs:
           KAGGLE_POST_UPLOAD_WAIT: "300"
           REBUILD: ${{ inputs.rebuild_from || '' }}
           LOCAL_RUN: ${{ inputs.local_run || '' }}
-          L5_ENABLED: ${{ inputs.l5_enable || vars.L5_ENABLED || '' }}
+          L5_ENABLED: ${{ inputs.l5_enable || vars.L5_ENABLED || '1' }}
         run: |
           LOCAL_ARGS=()
           if [ "$LOCAL_RUN" = "true" ]; then LOCAL_ARGS+=(--local-run); fi
