@@ -25,6 +25,10 @@ on:
         description: "업로드 리허설: dry_run_last_day=true 와 함께만 허용. 운영 Release 는 건드리지 않고 시험 전용 Release(learn-daily-store-test-<실행번호>)에 실제 업로드·재다운로드 검증 후 삭제. 'true' 일 때만 동작"
         required: false
         default: ""
+      l5_enable:
+        description: "V3(5일 정답) 학습을 이번 실행에 포함(1). 비우면 저장소 변수 L5_ENABLED 를 따름"
+        required: false
+        default: ""
       local_run:
         description: "Kaggle 제출 없이 준비 입력 사본으로 러너에서 Notebook 학습 경로 실행"
         required: false
@@ -197,6 +201,38 @@ jobs:
                   print("경고: 과거 버전 모델 파일 누락(추천 계산에는 쓰이지 않음, 이력 누락) — " + ", ".join(f"{k} {len(v)}개(V2.{v[0]}~V2.{v[-1]})" for k, v in kinds.items() if v))
               shutil.copy2(latest_state, dst / "l_state.pkl")
           PY
+          python - <<'PY'
+          import pathlib, pickle, re, shutil, sys
+          src = pathlib.Path("/tmp/learn_assets")
+          dst = pathlib.Path("/tmp/learn_store") / "l5"
+          sys.path.insert(0, "kaggle/learn_daily")
+          assets = [p for p in src.iterdir() if p.is_file() and p.name.startswith("learn_l5_")]
+          states = []
+          for p in assets:
+              m = re.fullmatch(r"state_(\d{8})\.pkl", p.name[len("learn_l5_"):])
+              if m:
+                  states.append((m.group(1), p))
+          # V3 는 상태 스냅샷이 있을 때만 복원한다. 없으면 첫 재생으로 새로 시작.
+          if states:
+              from l_asset_names import restore_name_l5
+              dst.mkdir(parents=True, exist_ok=True)
+              latest_day, latest_state = sorted(states)[-1]
+              st = pickle.loads(latest_state.read_bytes())
+              for p in assets:
+                  tail = p.name[len("learn_l5_"):]
+                  if tail.startswith("state_") or tail.startswith("l5_daily_report_"):
+                      continue
+                  dated = re.search(r"_(\d{8})\.(?:pkl|json)$", tail)
+                  if dated and dated.group(1) <= latest_day:
+                      shutil.copy2(p, dst / restore_name_l5(tail))
+              latest = {v[-1]["파일"] for v in (st.get("버전") or {}).values() if v}
+              miss = sorted(n for n in latest if not (dst / n).is_file())
+              if miss:
+                  print("L5 상태 스냅샷의 종류별 최신 모델 파일이 Release 에 없음 — 복원 중단:", ", ".join(miss))
+                  raise SystemExit(1)
+              shutil.copy2(latest_state, dst / "l_state.pkl")
+              print(f"L5 복원: 상태 {latest_day}, 파일 {len(list(dst.iterdir()))}개")
+          PY
 
       - name: L 상태 스냅샷 안전 점검
         run: |
@@ -302,6 +338,7 @@ jobs:
           KAGGLE_POST_UPLOAD_WAIT: "300"
           REBUILD: ${{ inputs.rebuild_from || '' }}
           LOCAL_RUN: ${{ inputs.local_run || '' }}
+          L5_ENABLED: ${{ inputs.l5_enable || vars.L5_ENABLED || '' }}
         run: |
           LOCAL_ARGS=()
           if [ "$LOCAL_RUN" = "true" ]; then LOCAL_ARGS+=(--local-run); fi
@@ -472,10 +509,22 @@ jobs:
                       shutil.copy2(p, dst / f"learn_l_state_{__import__('os').environ['TARGET_DATE']}.pkl")
                   else:
                       shutil.copy2(p, dst / release_name(f"learn_l_{p.name}"))
+          l5dir = src / "l5"
+          if l5dir.is_dir():
+              from l_asset_names import release_name_l5
+              for p in sorted(l5dir.iterdir()):
+                  if not p.is_file():
+                      continue
+                  if p.name == "l_state.pkl":
+                      shutil.copy2(p, dst / f"learn_l5_state_{__import__('os').environ['TARGET_DATE']}.pkl")
+                  else:
+                      shutil.copy2(p, dst / release_name_l5(p.name))
           reports = pathlib.Path("results")
           if reports.is_dir():
               for p in sorted(reports.glob("l_daily_report_*.json")):
                   shutil.copy2(p, dst / f"learn_l_{p.name}")
+              for p in sorted(reports.glob("l5_daily_report_*.json")):
+                  shutil.copy2(p, dst / f"learn_l5_{p.name}")
           PY
           # L pickle은 학습 저장소에만 보관하고, 예약 작업 전달용 요약 JSON은 러너에서 생성한다.
           python kstock/learn/l_status.py \
@@ -497,10 +546,10 @@ jobs:
             test -s /tmp/learn_backup_tag.txt || { echo '{"상태":"중단","사유":"백업 Release 확인 안 됨"}'; exit 1; }
             BK=$(cat /tmp/learn_backup_tag.txt)
             timeout 60 gh release view "$BK" -R suoarman-cpu/Stock >/dev/null
-            for n in $(grep -E '^learn_' /tmp/existing_learn_assets.txt | grep -v '^learn_l_'); do
+            for n in $(grep -E '^learn_' /tmp/existing_learn_assets.txt | grep -Ev '^learn_l5?_'); do
               timeout 120 gh release delete-asset "$STORE_TAG" "$n" -R suoarman-cpu/Stock -y
             done
-            grep -E '^learn_l_' /tmp/existing_learn_assets.txt > /tmp/existing_learn_assets.keep || true
+            grep -E '^learn_l5?_' /tmp/existing_learn_assets.txt > /tmp/existing_learn_assets.keep || true
             mv /tmp/existing_learn_assets.keep /tmp/existing_learn_assets.txt
           fi
           : > /tmp/learn_upload_failures.txt
