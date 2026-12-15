@@ -543,6 +543,8 @@ jobs:
                   shutil.copy2(p, dst / f"learn_l_{p.name}")
               for p in sorted(reports.glob("l5_daily_report_*.json")):
                   shutil.copy2(p, dst / f"learn_l5_{p.name}")
+              for p in sorted(reports.glob("l5_perf_*.json")):
+                  shutil.copy2(p, dst / f"learn_l5_{p.name}")
           PY
           # L pickle은 학습 저장소에만 보관하고, 예약 작업 전달용 요약 JSON은 러너에서 생성한다.
           python kstock/learn/l_status.py \
