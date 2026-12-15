@@ -355,6 +355,7 @@ jobs:
           KAGGLE_POST_UPLOAD_WAIT: "300"
           REBUILD: ${{ inputs.rebuild_from || '' }}
           LOCAL_RUN: ${{ inputs.local_run || '' }}
+          L5_BACKFILL: ${{ inputs.l5_backfill || '' }}
           L5_ENABLED: ${{ inputs.l5_enable || vars.L5_ENABLED || '1' }}
         run: |
           LOCAL_ARGS=()
