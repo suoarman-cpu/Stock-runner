@@ -3,8 +3,6 @@ name: C0 매일 추천 (암호문만 올림)
 
 on:
   workflow_dispatch: {}
-  schedule:
-    - cron: "40 9 * * 1-5"   # 평일 18:40 KST
 
 concurrency:
   group: bt-cache
@@ -15,7 +13,6 @@ permissions:
   contents: write
 
 defaults:
-
   run:
     shell: bash --noprofile --norc -c "bash --noprofile --norc -eo pipefail {0} >> /tmp/run.log 2>&1"
 
@@ -29,6 +26,13 @@ jobs:
         with:
           repository: suoarman-cpu/Stock
           token: ${{ secrets.STOCK_TOKEN }}
+
+      - name: 시작 알림 (텔레그램, 종목·점수 없음)
+        continue-on-error: true
+        run: python3 tools/tg_notify.py "C0 매일 추천" "started" "${{ github.event_name == 'workflow_dispatch' && '수동·Claude 예약 시작' || '연쇄 시작' }}"
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"

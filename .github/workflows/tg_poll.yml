@@ -2,8 +2,6 @@
 name: 텔레그램 메시지 확인
 
 on:
-  schedule:
-    - cron: "13,43 0-13,23 * * *"   # 한국시간 08:13 ~ 22:43, 30분마다 (GitHub 사정으로 늦어질 수 있음)
   workflow_dispatch:
 
 
@@ -15,7 +13,6 @@ permissions:
   contents: read
 
 defaults:
-
   run:
     shell: bash --noprofile --norc -c "bash --noprofile --norc -eo pipefail {0} >> /tmp/run.log 2>&1"
 
