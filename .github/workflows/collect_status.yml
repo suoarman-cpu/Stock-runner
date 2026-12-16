@@ -55,7 +55,7 @@ jobs:
           ref: ${{ inputs.code_ref || 'main' }}
       - name: 시작 알림 (텔레그램, 종목·점수 없음)
         continue-on-error: true
-        run: python3 tools/tg_notify.py "수집 상태 생성" "started" "${{ github.event_name == 'workflow_dispatch' && '수동·Claude 예약 시작' || '연쇄 시작' }}"
+        run: python3 tools/tg_notify.py "수집 상태 생성" "started" "${{ github.event_name == 'workflow_dispatch' && '수동 예약 시작' || '수동 연쇄 시작' }}"
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
