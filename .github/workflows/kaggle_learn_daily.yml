@@ -652,6 +652,14 @@ jobs:
             exit 1
           fi
 
+      - name: 새 학습 버전 알림 (텔레그램, 새 버전이 있는 날만, 종목·점수 없음)
+        if: success() && inputs.rehearsal_upload != 'true'
+        continue-on-error: true
+        run: python3 tools/new_version_notice.py /tmp/learn_store "$TARGET_DATE"
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+
       - name: 시험 Release 삭제 (리허설일 때만)
         if: always() && inputs.rehearsal_upload == 'true'
         env:
