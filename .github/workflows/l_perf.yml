@@ -1,0 +1,96 @@
+# 자동 생성: tools/make_runner.py (원본 Stock/.github/workflows/l_perf.yml) — 직접 고치지 말 것
+name: L 모델 성과 계산 (V2·V3, 숫자만)
+
+on:
+  workflow_dispatch:
+    inputs:
+      code_ref:
+        description: "가져올 Stock 브랜치 (기본: main)"
+        required: false
+        default: ""
+      day:
+        description: "성과 기준일 YYYYMMDD (추천 기록의 마지막 날)"
+        required: true
+
+
+concurrency:
+  group: l-perf
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+defaults:
+
+  run:
+    shell: bash --noprofile --norc -c "bash --noprofile --norc -eo pipefail {0} >> /tmp/run.log 2>&1"
+
+jobs:
+
+  perf:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: suoarman-cpu/Stock
+          token: ${{ secrets.STOCK_TOKEN }}
+          ref: ${{ inputs.code_ref || 'main' }}
+
+      - name: Python 설정
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: 의존성 설치
+        run: |
+          python -m pip install --disable-pip-version-check -r requirements.txt
+          python -m pip install --disable-pip-version-check scipy lightgbm scikit-learn psutil
+
+      - name: 일봉 캐시 복원
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+        run: bash tools/cache_restore.sh >/tmp/cache_restore.log 2>&1 || { echo "일봉 캐시 복원 실패"; exit 1; }
+
+      - name: 추천 기록 회수 (비공개 Release, 이름·내용 출력 안 함)
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+        run: |
+          mkdir -p /tmp/dl /tmp/s/l /tmp/s/l5
+          gh release download learn-daily-store -R suoarman-cpu/Stock --pattern 'learn_l_l_picks_*.pkl' --pattern 'learn_l5_l_picks_*.pkl' --dir /tmp/dl >/dev/null 2>&1
+          for f in /tmp/dl/learn_l_l_picks_*.pkl; do [ -f "$f" ] && cp "$f" "/tmp/s/l/${f##*/learn_l_}"; done
+          for f in /tmp/dl/learn_l5_l_picks_*.pkl; do [ -f "$f" ] && cp "$f" "/tmp/s/l5/${f##*/learn_l5_}"; done
+          echo "V2 추천 기록 $(ls /tmp/s/l | wc -l)개, V3 추천 기록 $(ls /tmp/s/l5 | wc -l)개"
+
+      - name: 성과 계산
+        run: |
+          python kaggle/learn_daily/l_perf_run.py --repo-root . --store /tmp/s --daily-dir data/bt_cache/v2 \
+            --day "${{ inputs.day }}" --first 20250101 --out /tmp/perf_out
+
+      - name: 성과 숫자 파일을 비공개 Release 에 추가 (기존 자산은 덮어쓰지 않음)
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+        run: |
+          mkdir -p /tmp/perf_up
+          for f in /tmp/perf_out/l_perf_*.json; do [ -f "$f" ] && cp "$f" "/tmp/perf_up/learn_l_${f##*/}"; done
+          for f in /tmp/perf_out/l5_perf_*.json; do [ -f "$f" ] && cp "$f" "/tmp/perf_up/learn_l5_${f##*/}"; done
+          ls /tmp/perf_up | sed 's/[0-9]\{10,\}/N/g'
+          gh release upload learn-daily-store /tmp/perf_up/* -R suoarman-cpu/Stock >/dev/null
+          echo "업로드 완료"
+
+      - name: 임시 파일 정리
+        if: always()
+        run: rm -rf /tmp/dl /tmp/s /tmp/perf_out /tmp/perf_up data/bt_cache
+      - name: 실행 기록 저장 (비공개 저장소에만)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        env:
+          STOCK_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python tools/save_run_log.py
