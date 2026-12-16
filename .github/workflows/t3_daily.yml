@@ -85,7 +85,10 @@ jobs:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
       - name: 이미 올라간 파일 목록
         run: |
-          gh api repos/suoarman-cpu/Stock/releases/tags/t3-daily --jq '.assets[].name' > /tmp/existing.txt || : > /tmp/existing.txt
+          if ! gh api repos/suoarman-cpu/Stock/releases/tags/t3-daily --jq '.assets[].name' > /tmp/existing.txt 2>/tmp/existing.err; then
+            if grep -qE 'HTTP 404|Not Found' /tmp/existing.err; then : > /tmp/existing.txt   # 릴리스가 아직 없는 첫 실행만 빈 목록
+            else echo "기존 파일 목록 조회 실패 — 중단(빈 목록으로 계속하지 않음)"; exit 1; fi
+          fi
         env:
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
       - name: C0 추천과 암호화 (평문은 임시 폴더에만 두고 끝나면 삭제)
