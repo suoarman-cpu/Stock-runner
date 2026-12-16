@@ -33,6 +33,10 @@ on:
         description: "V3 채우기: dry_run_last_day=true 와 함께, 운영 Release 에 새 자산만 추가(기존 자산은 덮어쓰지 않고 SHA256 대조만). 'true' 일 때만 동작"
         required: false
         default: ""
+      l_fresh_v2:
+        description: "V2 과거 재생(참고용): dry_run_last_day=true·local_run=true·l5_enable=0 과 함께만 허용. 작업 사본의 V2(l) 저장소를 비우고 최근 60거래일을 처음부터 재생해 성과 숫자만 비공개 Release 에 새 자산으로 추가(기존 자산·운영 저장소는 건드리지 않음). 'true' 일 때만 동작"
+        required: false
+        default: ""
       local_run:
         description: "Kaggle 제출 없이 준비 입력 사본으로 러너에서 Notebook 학습 경로 실행"
         required: false
@@ -78,6 +82,7 @@ jobs:
           ref: ${{ inputs.code_ref || 'main' }}
 
       - name: 시작 알림 (텔레그램, 종목·점수 없음)
+        if: inputs.l_fresh_v2 != 'true'
         continue-on-error: true
         run: python3 tools/tg_notify.py "Kaggle 매일 학습" "started" "${{ github.event_name == 'workflow_dispatch' && '수동 예약 시작' || '수동 연쇄 시작' }}"
         env:
@@ -345,6 +350,23 @@ jobs:
           print("가짜 자료 시험: 전체 통과")
           PY
 
+      - name: V2 과거 재생 준비 (작업 사본의 V2 저장소만 비움)
+        if: inputs.l_fresh_v2 == 'true'
+        env:
+          DRY_RUN: ${{ inputs.dry_run_last_day || '' }}
+          LOCAL_RUN: ${{ inputs.local_run || '' }}
+          REHEARSAL: ${{ inputs.rehearsal_upload || '' }}
+          BACKFILL: ${{ inputs.l5_backfill || '' }}
+          REBUILD: ${{ inputs.rebuild_from || '' }}
+          L5: ${{ inputs.l5_enable || '' }}
+        run: |
+          if [ "$DRY_RUN" != "true" ] || [ "$LOCAL_RUN" != "true" ] || [ "$L5" != "0" ] || [ -n "$REHEARSAL" ] || [ -n "$BACKFILL" ] || [ -n "$REBUILD" ]; then
+            echo '{"상태":"중단","사유":"V2 과거 재생은 dry_run_last_day=true, local_run=true, l5_enable=0 만 허용(다른 모드와 함께 쓸 수 없음)"}'
+            exit 1
+          fi
+          rm -rf /tmp/learn_store/l
+          echo "V2 과거 재생: 작업 사본의 V2 저장소를 비움(비공개 Release 는 그대로)"
+
       - name: 학습 실행 (Kaggle 또는 러너 로컬)
         if: steps.extract.outputs.no_work != 'true'
         id: learn
@@ -378,6 +400,24 @@ jobs:
             >/tmp/learn_result.log 2>&1 && rc=0 || rc=$?
           cat /tmp/learn_result.log      # 실패 종료 코드(D-04)여도 진단 출력은 남긴다
           exit $rc
+
+      - name: V2 재생 성과 계산·업로드 (숫자만, 새 자산 추가만)
+        if: inputs.l_fresh_v2 == 'true' && steps.learn.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+        run: |
+          python - <<'PY'
+          import json, os, sys
+          sys.path.insert(0, "kaggle/learn_daily")
+          import run_and_fetch as R
+          out = R.write_l_perf(".", "/tmp/learn_work/local_execution/output/store", "/tmp/learn_work/local_input/bars.pkl",
+                               os.environ["TARGET_DATE"], "l", "l_replay_perf", "V2 10일 정답 학습 · 과거 60거래일 재생", report_dir="/tmp/replay_perf")
+          print(json.dumps({"V2 재생 성과 계산 완료": {k: {h: v["평가완료_신호일수"] for h, v in d["보유일별"].items()} for k, d in out["종류"].items()}}, ensure_ascii=False))
+          PY
+          mkdir -p /tmp/replay_up
+          for f in /tmp/replay_perf/l_replay_perf_*.json; do [ -f "$f" ] && cp "$f" "/tmp/replay_up/learn_l_${f##*/}"; done
+          gh release upload learn-daily-store /tmp/replay_up/* -R suoarman-cpu/Stock >/dev/null
+          echo "V2 재생 성과 업로드 완료(새 자산 추가만)"
 
       - name: Kaggle 단계 실패·시간 초과 결과 처리
         if: always() && steps.extract.outputs.no_work != 'true' && steps.learn.outcome != 'success' && steps.learn.outputs.no_work != 'true'
@@ -653,7 +693,7 @@ jobs:
           fi
 
       - name: 새 학습 버전 알림 (텔레그램, 새 버전이 있는 날만, 종목·점수 없음)
-        if: success() && inputs.rehearsal_upload != 'true'
+        if: success() && inputs.rehearsal_upload != 'true' && inputs.dry_run_last_day != 'true' && inputs.l_fresh_v2 != 'true'
         continue-on-error: true
         run: python3 tools/new_version_notice.py /tmp/learn_store "$TARGET_DATE"
         env:
@@ -704,7 +744,7 @@ jobs:
                  kstock/work
 
       - name: 운영 알림 (텔레그램, 종목·점수 없음)
-        if: always()
+        if: always() && inputs.l_fresh_v2 != 'true'
         continue-on-error: true
         run: python3 tools/tg_notify.py "Kaggle 매일 학습" "${{ (steps.extract.outputs.no_work == 'true' || steps.learn.outputs.no_work == 'true') && '건너뜀(새 거래일 없음)' || job.status }}"
         env:
