@@ -80,6 +80,13 @@ jobs:
           python kaggle/learn_daily/l_perf_run.py --repo-root . --store /tmp/s --daily-dir data/bt_cache/v2 \
             --day "$DAY" --first 20250101 --out /tmp/perf_out
 
+      - name: 점검 — 성과 계산 직후 (파일 생성·기준일 = 추천 기록 최신일, 아니면 중단)
+        run: python3 -I tools/step_check.py perf_out --where '성과 계산' --dir /tmp/perf_out --picks /tmp/s
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+
       - name: 성과 숫자 파일을 비공개 Release 에 추가 (기존 자산은 덮어쓰지 않음)
         env:
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
@@ -90,6 +97,13 @@ jobs:
           ls /tmp/perf_up | sed 's/[0-9]\{10,\}/N/g'
           gh release upload learn-daily-store /tmp/perf_up/* -R suoarman-cpu/Stock >/dev/null
           echo "업로드 완료"
+
+      - name: 점검 — 성과 업로드 직후 (올린 파일이 보관소에 있고 해시 일치, 아니면 중단)
+        run: python3 -I tools/step_check.py upload_match --where '성과 업로드' --label 성과 --tag learn-daily-store --files "$(ls /tmp/perf_up/* | paste -sd, -)"
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
 
       - name: 임시 파일 정리
         if: always()

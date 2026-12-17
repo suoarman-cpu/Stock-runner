@@ -121,6 +121,14 @@ jobs:
               exit 1
             }
 
+      - name: 점검 — C0 상태 회수 직후 (최신 기준일 = 기대일, 아니면 중단)
+        if: ${{ inputs.rebuild_from == '' && inputs.rehearsal_upload != 'true' }}
+        run: python3 -I tools/step_check.py status_day --where '학습 C0 상태 회수' --dir /tmp/c0status
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+
       - name: 이전 학습 저장소 회수
         env:
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
@@ -309,6 +317,15 @@ jobs:
               echo '{"상태":"갱신 전","사유":"보관된 추천 목록 없음 또는 지문 대조 실패"}'
               exit 1
             }
+
+      - name: 점검 — 학습 목표일 확인 직후 (목표일 = 기대일, 아니면 중단)
+        if: steps.extract.outputs.no_work != 'true'
+        run: python3 -I tools/step_check.py target_day --where '학습 목표일' --target "$TARGET_DATE" --rebuild "$REBUILD"
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          REBUILD: ${{ inputs.rebuild_from || '' }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
 
       - name: 가짜 자료 시험
         if: steps.extract.outputs.no_work != 'true'
@@ -691,6 +708,14 @@ jobs:
             cat /tmp/learn_upload_failures.txt
             exit 1
           fi
+
+      - name: 점검 — 학습 결과 보관 직후 (필수 파일이 보관소에 있음, 아니면 중단)
+        if: (steps.extract.outputs.no_work != 'true' && steps.learn.outcome == 'success' && steps.learn.outputs.no_work != 'true' && ((inputs.dry_run_last_day != 'true' || inputs.rehearsal_upload == 'true') && inputs.local_run != 'true' || inputs.l5_backfill == 'true' && inputs.dry_run_last_day == 'true' && inputs.rehearsal_upload != 'true')) && inputs.rehearsal_upload != 'true' && inputs.rebuild_from == ''
+        run: python3 -I tools/step_check.py release_has --where '학습 결과 보관' --label 학습결과 --tag learn-daily-store --names "learn_${TARGET_DATE}_records.pkl,learn_${TARGET_DATE}_cases.pkl,learn_${TARGET_DATE}_summary.json,learn_status_${TARGET_DATE}.json"
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
 
       - name: 새 학습 버전 알림 (텔레그램, 새 버전이 있는 날만, 종목·점수 없음)
         if: success() && inputs.rehearsal_upload != 'true' && inputs.dry_run_last_day != 'true' && inputs.l_fresh_v2 != 'true'
