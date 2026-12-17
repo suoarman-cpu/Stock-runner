@@ -156,6 +156,25 @@ jobs:
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      - name: 일별 개수 기록 (기록만 — 임계값·판정 없음, 실패해도 추천에는 영향 없음)
+        continue-on-error: true
+        run: |
+          set +e
+          python3 -I tools/daily_counts.py --status-dir /tmp/t3out --out /tmp/counts
+          RC=$?
+          if [ "$RC" -ne 0 ]; then
+            python3 tools/tg_notify.py "일별 개수 기록" "warning" "기록 실패 (추천·올리기에는 영향 없음)"
+            exit 0
+          fi
+          F=$(ls /tmp/counts/daily_counts_*.json 2>/dev/null | head -1)
+          [ -n "$F" ] || exit 0
+          gh api repos/suoarman-cpu/Stock/releases/tags/daily-counts >/dev/null 2>&1 || gh release create daily-counts -R suoarman-cpu/Stock -t daily-counts -n "일별 개수 기록 (비공개, 기록만)"
+          gh api repos/suoarman-cpu/Stock/releases/tags/daily-counts --jq '.assets[].name' | grep -qx "$(basename "$F")" && exit 0
+          gh release upload daily-counts "$F" -R suoarman-cpu/Stock
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
       - name: 추천 상태 확인 (중단·실패면 작업을 실패로 표시 — 올리기는 위에서 이미 막힘)
         run: |
           S=$(ls /tmp/t3out/status_*.json 2>/dev/null | head -1); [ -n "$S" ] || { echo "상태 파일 없음 — 작업 실패 표시"; exit 1; }
