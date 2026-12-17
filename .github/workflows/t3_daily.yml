@@ -165,6 +165,22 @@ jobs:
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+
+      - name: 단계 산출물 확인 (빠진 자료가 있으면 바로 실패 알림)
+        if: always()
+        continue-on-error: true
+        run: |
+          set +e
+          LINE=$(python3 -I tools/pipeline_check.py --day auto --stage "C0 추천" --extra 2>/dev/null)
+          RC=$?
+          if [ "$RC" -ne 0 ]; then
+            [ -z "$LINE" ] && LINE="점검 실행 불가 (종료코드 $RC)"
+            python3 tools/tg_notify.py "단계 산출물 확인 C0 추천" "failure" "$LINE"
+          fi
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
       - name: 실행 기록 저장 (비공개 저장소에만)
         if: always()
         continue-on-error: true
