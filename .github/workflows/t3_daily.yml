@@ -173,6 +173,7 @@ jobs:
           set +e
           LINE=$(python3 -I tools/pipeline_check.py --day auto --stage "C0 추천" --extra 2>/dev/null)
           RC=$?
+          echo "단계 산출물 확인 종료코드 $RC (0=모두 있음, 1=빠짐, 2=확인 불가)"
           if [ "$RC" -ne 0 ]; then
             [ -z "$LINE" ] && LINE="점검 실행 불가 (종료코드 $RC)"
             python3 tools/tg_notify.py "단계 산출물 확인 C0 추천" "failure" "$LINE"
