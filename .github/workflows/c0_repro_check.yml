@@ -34,7 +34,7 @@ jobs:
         run: bash tools/cache_restore.sh
         env:
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
-      - name: 올라간 상태 파일 받기
+      - name: 올라간 상태·추천 목록 받기 (비공개 보관소에서, 출력 안 함)
         run: |
           D=$(python3 -I -c "import sys;sys.path.insert(0,'tools');import pipeline_check as P;print(P.auto_day() or '')")
           [ -n "$D" ] || { echo "기준일 확정 불가"; exit 1; }
@@ -42,24 +42,30 @@ jobs:
           ID=$(gh api repos/suoarman-cpu/Stock/releases/tags/t3-daily --jq ".assets[]|select(.name==\"status_$D.json\")|.id")
           [ -n "$ID" ] || { echo "상태 파일 없음"; exit 1; }
           gh api -H "Accept: application/octet-stream" repos/suoarman-cpu/Stock/releases/assets/$ID > /tmp/status_ref.json
+          ID2=$(gh api repos/suoarman-cpu/Stock/releases/tags/learn-daily-store --jq ".assets[]|select(.name==\"picks_plain_$D.json\")|.id")
+          [ -n "$ID2" ] || { echo "직접 대조용 추천 목록 없음"; exit 1; }
+          gh api -H "Accept: application/octet-stream" repos/suoarman-cpu/Stock/releases/assets/$ID2 > /tmp/picks_ref.json
         env:
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
-      - name: 재계산해서 추천 지문 비교 (임시 폴더, 종목·점수 출력 없음)
+      - name: 재무 점수 만들기 (C0 와 같은 방식, 매번 새로 만들어지는 파일)
+        run: python -u tools/chs_score.py score
+      - name: 재계산해서 올라간 추천과 직접 대조 (임시 폴더, 종목·점수 출력 없음)
         run: |
           ln -sfn .. kstock/work
           set +e
-          python3 -I tools/c0_repro_check.py --day "$D" --status /tmp/status_ref.json | tee /tmp/repro.txt
+          python3 -I tools/c0_repro_check.py --day "$D" --status /tmp/status_ref.json --picks /tmp/picks_ref.json | tee /tmp/repro.txt
           RC=${PIPESTATUS[0]}
-          LINE=$(grep -E '^(입력 파일 일치|결과:)' /tmp/repro.txt | tr '\n' ' ' | tr -d '"$`\\')
-          python3 tools/tg_notify.py "C0 재현 점검" "$([ $RC -eq 0 ] && echo success || echo failure)" "${LINE:0:200}"
-          exit 0
+          LINE=$(grep -E '^(입력|계산|결과)' /tmp/repro.txt | tr '\n' ' ' | tr -d '"$`\\')
+          python3 tools/tg_notify.py "C0 재현 점검" "$([ $RC -eq 0 ] && echo success || echo failure)" "${LINE:0:230}"
+          echo "점검 종료코드 $RC (0=재현 확인, 1=불일치, 2=계산 못 함)"
+          exit $RC
         env:
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
       - name: 임시 폴더 삭제
         if: always()
-        run: rm -rf /tmp/status_ref.json /tmp/repro.txt kstock/work
+        run: rm -rf /tmp/status_ref.json /tmp/picks_ref.json /tmp/repro.txt kstock/work
       - name: 실행 기록 저장 (비공개 저장소에만)
         if: always()
         continue-on-error: true
