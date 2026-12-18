@@ -1,0 +1,122 @@
+# 자동 생성: tools/make_runner.py (원본 Stock/.github/workflows/video_picks.yml) — 직접 고치지 말 것
+name: 영상 종목 추출 시험
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Gemini 모델 이름 (영문·숫자·점·하이픈만)"
+        default: "gemini-2.5-flash"
+      max_videos:
+        description: "이번에 처리할 영상 최대 개수 (숫자)"
+        default: "2"
+
+concurrency:
+  group: video-picks
+  cancel-in-progress: false
+
+
+permissions:
+  contents: read
+
+defaults:
+
+  run:
+    shell: bash --noprofile --norc -c "bash --noprofile --norc -eo pipefail {0} >> /tmp/run.log 2>&1"
+
+jobs:
+
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: suoarman-cpu/Stock
+          token: ${{ secrets.STOCK_TOKEN }}
+
+      - name: 입력 검사
+        run: |
+          case "$MODEL" in ""|*[!A-Za-z0-9._-]*) echo "모델 이름 형식 오류"; exit 1;; esac
+          case "$MAXV" in ""|*[!0-9]*) echo "max_videos는 숫자"; exit 1;; esac
+          [ "$MAXV" -ge 1 ] && [ "$MAXV" -le 100 ] || { echo "max_videos는 1~100"; exit 1; }
+        env:
+          MODEL: ${{ inputs.model }}
+          MAXV: ${{ inputs.max_videos }}
+
+      - name: 이전 처리 기록 내려받기 (비공개 릴리스 video-picks, 없으면 첫 실행)
+        run: |
+          mkdir -p /tmp/vp_state
+          ERR=/tmp/vp_err.txt
+          if ! gh api "repos/suoarman-cpu/Stock/releases/tags/video-picks" > /tmp/vp_release.json 2> "$ERR"; then
+            if grep -q "404" "$ERR"; then
+              echo "릴리스 없음 — 첫 실행"
+              exit 0
+            fi
+            echo "릴리스 조회 오류 — 중단 (첫 실행으로 오인하지 않기 위함)"
+            exit 1
+          fi
+          REL_ID=$(python3 -I -c "import json;print(json.load(open('/tmp/vp_release.json'))['id'])")
+          : > /tmp/vp_assets.txt
+          PAGE=1
+          while true; do
+            gh api "repos/suoarman-cpu/Stock/releases/$REL_ID/assets?per_page=100&page=$PAGE" --jq '.[] | "\(.id) \(.name)"' > /tmp/vp_page.txt
+            [ -s /tmp/vp_page.txt ] || break
+            cat /tmp/vp_page.txt >> /tmp/vp_assets.txt
+            PAGE=$((PAGE+1))
+            [ "$PAGE" -le 50 ] || break
+          done
+          LATEST=$(grep -E ' state_[0-9]{14}\.json$' /tmp/vp_assets.txt | sort -k2 | tail -1 || true)
+          if [ -z "$LATEST" ]; then
+            echo "이전 처리 기록 없음 — 첫 실행"
+            exit 0
+          fi
+          ASSET_ID=${LATEST%% *}
+          ASSET_NAME=${LATEST#* }
+          gh api -H "Accept: application/octet-stream" "repos/suoarman-cpu/Stock/releases/assets/$ASSET_ID" > "/tmp/vp_state/$ASSET_NAME"
+          echo "이전 처리 기록 받음: 1개"
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+
+      - name: 영상 종목 추출 (화면에는 건수만 출력)
+        id: extract
+        run: python3 -I tools/video_picks.py --urls experiments/video_picks/urls.txt --state-dir /tmp/vp_state --out /tmp/vp_out --model "$MODEL" --max-videos "$MAXV"
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          MODEL: ${{ inputs.model }}
+          MAXV: ${{ inputs.max_videos }}
+
+      - name: 결과 올리기 (비공개 릴리스 video-picks, 덮어쓰기·삭제 없음)
+        run: |
+          gh api repos/suoarman-cpu/Stock/releases/tags/video-picks >/dev/null 2>&1 || gh release create video-picks -R suoarman-cpu/Stock -t video-picks -n "영상 종목 추출 시험 결과 (비공개)"
+          for F in /tmp/vp_out/state_*.json /tmp/vp_out/picks_*.json /tmp/vp_out/picks_*.csv; do
+            [ -f "$F" ] || continue
+            gh release upload video-picks "$F" -R suoarman-cpu/Stock
+          done
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+
+      - name: 알림 (건수만, 종목 정보 없음)
+        if: always()
+        continue-on-error: true
+        run: |
+          RES=failure
+          if [ -f /tmp/vp_out/status.txt ]; then RES=$(head -1 /tmp/vp_out/status.txt); fi
+          SUM=$(head -1 /tmp/vp_out/summary.txt 2>/dev/null || echo "요약 없음")
+          python3 tools/tg_notify.py "영상 종목 추출 시험" "$RES" "$SUM"
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      - name: 실행 기록 저장 (비공개 저장소에만)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        env:
+          STOCK_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python tools/save_run_log.py
