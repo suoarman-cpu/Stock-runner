@@ -72,8 +72,11 @@ jobs:
           STAGE: fin
           DAILY: "1"
           FIN_BUDGET_MIN: "170"
+          FIN_PROGRESS_RELEASE: "1"
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
       - name: 재무 수집이 오류·강제 종료(180분 초과)면 수집 전 자료로 되돌림 (예산 안에서 일부만 받고 정상 종료한 경우는 되돌리지 않음)
         if: steps.fin.outcome != 'success'
         run: cp /tmp/finbk/fin_raw.pkl /tmp/finbk/fin_cov.pkl /tmp/finbk/fin_v2.pkl data/bt_cache/v2/
