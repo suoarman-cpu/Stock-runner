@@ -67,28 +67,42 @@ jobs:
       - name: 재무 받기 (시간이 다 되면 받은 만큼만 두고 다음에 이어받음 — 설계된 동작. 오류·180분 초과면 아래에서 되돌림)
         id: fin
         continue-on-error: true
-        run: timeout 180m python -u tools/collect_v2.py
+        run: |
+          set +e
+          timeout 180m python -u tools/collect_v2.py
+          rc=$?
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          exit $rc
         env:
           STAGE: fin
           DAILY: "1"
-          FIN_BUDGET_MIN: "170"
+          FIN_BUDGET_MIN: "160"
+          FIN_REQ_CAP_SEC: "120"
           FIN_PROGRESS_RELEASE: "1"
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-      - name: 재무 수집이 오류·강제 종료(180분 초과)면 수집 전 자료로 되돌림 (예산 안에서 일부만 받고 정상 종료한 경우는 되돌리지 않음)
+      - name: 재무 보존 판정 (시간 초과로 끝났고 파일이 온전하면 받은 묶음까지 보존)
+        id: keep
         if: steps.fin.outcome != 'success'
+        continue-on-error: true
+        run: python3 -I tools/fin_keep_guard.py
+        env:
+          FIN_RC: ${{ steps.fin.outputs.rc }}
+      - name: 재무 수집이 오류·파일 깨짐이면 수집 전 자료로 되돌림 (일부만 받고 정상 종료했거나, 시간 초과로 끝났어도 파일이 온전하면 되돌리지 않음)
+        if: steps.fin.outcome != 'success' && steps.keep.outputs.keep != '1'
         run: cp /tmp/finbk/fin_raw.pkl /tmp/finbk/fin_cov.pkl /tmp/finbk/fin_v2.pkl data/bt_cache/v2/
       - name: 재무 저장
-        if: steps.fin.outcome == 'success'
+        if: steps.fin.outcome == 'success' || steps.keep.outputs.keep == '1'
         run: bash tools/cache_save.sh
         env:
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
       - name: 점검 — 재무 받기 결과 (전체 완료 / 부분 수집 / 오류·복구 검증)
-        run: python3 -I tools/step_check.py fin_state --where 'C0 재무 받기' --outcome "$FIN_OUTCOME"
+        run: python3 -I tools/step_check.py fin_state --where 'C0 재무 받기' --outcome "$FIN_OUTCOME" --keep "$FIN_KEEP"
         env:
           FIN_OUTCOME: ${{ steps.fin.outcome }}
+          FIN_KEEP: ${{ steps.keep.outputs.keep }}
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
