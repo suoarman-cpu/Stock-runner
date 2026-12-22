@@ -1,0 +1,65 @@
+# 자동 생성: tools/make_runner.py (원본 Stock/.github/workflows/c0_short_time.yml) — 직접 고치지 말 것
+name: C0 학습 구간 축소 시간 측정 (시험용, 올리지 않음·판정에 쓰지 않음)
+
+on:
+  workflow_dispatch: {}
+
+concurrency:
+  group: c0-short-time
+  cancel-in-progress: false
+
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash --noprofile --norc -c "bash --noprofile --norc -eo pipefail {0} >> /tmp/run.log 2>&1"
+
+jobs:
+
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: suoarman-cpu/Stock
+          token: ${{ secrets.STOCK_TOKEN }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -q -r requirements.txt && pip install -q pykrx scipy lightgbm cryptography
+      - name: 데이터 복원 (내려받기만)
+        run: bash tools/cache_restore.sh
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+      - name: 재무 점수 만들기 (C0 와 같은 방식)
+        run: python -u tools/chs_score.py score
+      - name: 시간 측정 (기존 C0 재현 → C → A → B, 출력은 시간·개수만)
+        run: |
+          set +e
+          python -u -m tools.c0_port.time_run 2>&1 | tee /tmp/tr.txt
+          RC=${PIPESTATUS[0]}
+          LINE=$(python3 tools/c0_port/notify_line.py /tmp/tr.txt | tr -d '"$`\\')
+          python3 tools/tg_notify.py "C0 구간 축소 시간 측정" "$([ $RC -eq 0 ] && echo success || echo failure)" "${LINE:0:230}"
+          exit $RC
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      - name: 임시 파일 삭제
+        if: always()
+        run: rm -rf /tmp/tr.txt
+      - name: 실행 기록 저장 (비공개 저장소에만)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        env:
+          STOCK_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python tools/save_run_log.py
