@@ -10,7 +10,7 @@ on:
       list:
         description: "영상 목록"
         type: choice
-        options: [test_urls.txt, test_urls_new.txt]
+        options: [test_urls.txt, test_urls_new.txt, test_urls_new2.txt]
         default: test_urls.txt
       minutes:
         description: "단계(대본·분석 1·분석 2)마다 제한 시간(분, 1~100)"
