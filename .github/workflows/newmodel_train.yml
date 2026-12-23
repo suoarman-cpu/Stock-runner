@@ -1,0 +1,65 @@
+# 자동 생성: tools/make_runner.py (원본 Stock/.github/workflows/newmodel_train.yml) — 직접 고치지 말 것
+name: 새 모델 학습과 대조 (비공개 보관)
+on:
+  workflow_dispatch: {}
+
+concurrency:
+  group: newmodel-train
+  cancel-in-progress: false
+
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash --noprofile --norc -c "bash --noprofile --norc -eo pipefail {0} >> /tmp/run.log 2>&1"
+
+jobs:
+
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: suoarman-cpu/Stock
+          token: ${{ secrets.STOCK_TOKEN }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -q -r requirements.txt && pip install -q pykrx scipy lightgbm cryptography
+      - name: 데이터 복원 (내려받기만)
+        run: bash tools/cache_restore.sh
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+      - name: 재무 점수 만들기 (C0 와 같은 방식)
+        run: python -u tools/chs_score.py score
+      - name: 학습·대조·매일 계산 시험 (집계만 비공개 기록)
+        run: |
+          python -u -m tools.c0_port.new_model train --out /tmp/n1
+          python -u -m tools.c0_port.new_model check --models /tmp/n1
+          python -u -m tools.c0_port.new_model daily --models /tmp/n1 --log /tmp/n1_log.json --out /tmp/newmodel.json
+          python3 -c "import json;d=json.load(open('/tmp/newmodel.json',encoding='utf-8'));print('매일시험',json.dumps({k:d[k] for k in ('기준일','모델','실제기록','다시계산')},ensure_ascii=False))"
+      - name: 모델 파일 보관
+        run: |
+          gh api repos/suoarman-cpu/Stock/releases/tags/newmodel-store >/dev/null 2>&1 || gh release create newmodel-store -R suoarman-cpu/Stock -t newmodel-store -n "새 모델 파일과 추천 기록 (비공개)"
+          gh release upload newmodel-store /tmp/n1/n1_up.txt /tmp/n1/n1_down.txt /tmp/n1/record.json -R suoarman-cpu/Stock --clobber
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+      - name: 임시 파일 삭제
+        if: always()
+        run: rm -rf /tmp/n1 /tmp/n1_log.json /tmp/newmodel.json
+      - name: 실행 기록 저장 (비공개 저장소에만)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        env:
+          STOCK_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python tools/save_run_log.py
