@@ -6,7 +6,7 @@ on:
     inputs:
       model:
         description: "Gemini 모델 이름 (영문·숫자·점·하이픈만)"
-        default: "gemini-3.8-flash"
+        default: "gemini-3.5-flash-lite"
       max_videos:
         description: "이번에 처리할 영상 최대 개수 (숫자)"
         default: "2"

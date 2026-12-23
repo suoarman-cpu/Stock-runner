@@ -7,6 +7,11 @@ on:
       model:
         description: "추출 모델 이름 (영문·숫자·점·하이픈만)"
         default: "gemini-3.5-flash-lite"
+      list:
+        description: "영상 목록"
+        type: choice
+        options: [test_urls.txt, test_urls_new.txt]
+        default: test_urls.txt
 
 concurrency:
   group: video-picks
@@ -36,18 +41,20 @@ jobs:
           python-version: "3.11"
 
       - name: 대본 받기 (정답 매기기용, 분류 안 시킴)
-        run: python3 tools/video_transcript.py --urls experiments/video_picks/test_urls.txt --out /tmp/vt
+        run: python3 tools/video_transcript.py --urls "experiments/video_picks/$LIST" --out /tmp/vt
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          LIST: ${{ inputs.list }}
 
       - name: 같은 영상을 두 번 따로 추출
         run: |
           case "$MODEL" in ""|*[!A-Za-z0-9._-]*) echo "모델 이름 형식 오류"; exit 1;; esac
           for N in 1 2; do
-            python3 -I tools/video_picks.py --urls experiments/video_picks/test_urls.txt --state-dir /tmp/none --out "/tmp/vp$N" --model "$MODEL" --max-videos 50
+            python3 -I tools/video_picks.py --urls "experiments/video_picks/$LIST" --state-dir /tmp/none --out "/tmp/vp$N" --model "$MODEL" --max-videos 50
           done
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          LIST: ${{ inputs.list }}
           MODEL: ${{ inputs.model }}
 
       - name: 결과 올리기 (비공개 릴리스 video-picks-test, 덮어쓰기·삭제 없음)
