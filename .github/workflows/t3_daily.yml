@@ -121,6 +121,16 @@ jobs:
           KRX_ID: ${{ secrets.KRX_ID }}
           KRX_PW: ${{ secrets.KRX_PW }}
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
+      - name: 새 모델 추천 (실패해도 C0 추천은 그대로 — 결과는 암호문 안에만 들어감)
+        id: newmodel
+        continue-on-error: true
+        run: |
+          rm -f /tmp/newmodel.json /tmp/n1_log.json
+          LIST=$(gh api repos/suoarman-cpu/Stock/releases/tags/newmodel-store --jq '.assets[].name') || { echo "새 모델 기록 목록 조회 실패 — 건너뜀"; exit 1; }
+          if echo "$LIST" | grep -qx n1_log.json; then gh release download newmodel-store -R suoarman-cpu/Stock -p n1_log.json -D /tmp || { echo "기록 받기 실패 — 건너뜀"; exit 1; }; fi
+          timeout 15m python -u -m tools.c0_port.new_model daily --models models/learning/N1 --log /tmp/n1_log.json --out /tmp/newmodel.json
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
       - name: 이미 올라간 파일 목록
         run: |
           if ! gh api repos/suoarman-cpu/Stock/releases/tags/t3-daily --jq '.assets[].name' > /tmp/existing.txt 2>/tmp/existing.err; then
@@ -167,6 +177,22 @@ jobs:
           gh release upload learn-daily-store "/tmp/picks_keep/picks_plain_$D8.json" -R suoarman-cpu/Stock
         env:
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+      - name: 새 모델 추천 기록 보관 (비공개, 지난 기록은 고치지 않음)
+        if: steps.newmodel.outcome == 'success'
+        continue-on-error: true
+        run: |
+          S=$(ls /tmp/t3out/status_*.json | head -1); [ -n "$S" ] || exit 0
+          python3 -c "import json,sys;sys.exit(0 if json.load(open('$S',encoding='utf-8'))['상태']=='정상' else 3)" || exit 0
+          gh release upload newmodel-store /tmp/n1_log.json -R suoarman-cpu/Stock --clobber
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+      - name: 새 모델 실패 알림 (C0 추천에는 영향 없음)
+        if: steps.newmodel.outcome == 'failure'
+        continue-on-error: true
+        run: python3 tools/tg_notify.py "새 모델 추천" "warning" "오늘 새 모델 추천이 빠짐 (C0 추천은 그대로)"
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
       - name: 점검 — 추천수 10과 올린 파일 보관소 해시 대조 (아니면 중단)
         run: python3 -I tools/step_check.py recommend_upload --where 'C0 추천·올림' --dir /tmp/t3out
         env:
@@ -227,7 +253,7 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
       - name: 임시 폴더 삭제
         if: always()
-        run: rm -rf /tmp/t3out /tmp/existing.txt /tmp/picks_keep /tmp/finscore.json kstock/work
+        run: rm -rf /tmp/t3out /tmp/existing.txt /tmp/picks_keep /tmp/finscore.json /tmp/newmodel.json /tmp/n1_log.json kstock/work
 
       - name: 운영 알림 (텔레그램, 종목·점수 없음)
         if: always()
