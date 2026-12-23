@@ -56,10 +56,16 @@ jobs:
           python3 -I tools/c0_repro_check.py --day "$D" --status /tmp/status_ref.json --picks /tmp/picks_ref.json
           echo "재현 종료코드 $? (0=재현 확인, 1=불일치, 2=계산 못 함)"
       - name: 거르기를 넣은 전체 과정 연습 (임시 폴더, 개수만)
-        run: C0_FILTER_FORCE=1 python3 -I tools/c0_filter_dryrun.py --status /tmp/status_ref.json
+        run: |
+          rm -rf /tmp/fdaily /tmp/fh.json
+          python -u -m tools.c0_port.filter_model daily --out /tmp/fdaily/now --history /tmp/fh.json
+          C0_FILTER_FORCE=1 python3 -I tools/c0_filter_dryrun.py --status /tmp/status_ref.json --want "오늘 학습"
+          python -u -m tools.c0_port.filter_model log --models /tmp/fdaily/now --log /tmp/fl.json
+          rm -rf /tmp/fdaily/now
+          C0_FILTER_FORCE=1 python3 -I tools/c0_filter_dryrun.py --status /tmp/status_ref.json --want "고정 모델 사용"
       - name: 임시 폴더 삭제
         if: always()
-        run: rm -rf /tmp/status_ref.json /tmp/picks_ref.json kstock/work
+        run: rm -rf /tmp/status_ref.json /tmp/picks_ref.json /tmp/fdaily /tmp/fh.json /tmp/fl.json kstock/work
       - name: 실행 기록 저장 (비공개 저장소에만)
         if: always()
         continue-on-error: true

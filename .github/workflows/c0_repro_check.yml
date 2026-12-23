@@ -47,6 +47,13 @@ jobs:
           gh api -H "Accept: application/octet-stream" repos/suoarman-cpu/Stock/releases/assets/$ID2 > /tmp/picks_ref.json
         env:
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+      - name: 그날 쓴 거르기 학습 모델 받기 (없으면 건너뜀)
+        run: |
+          mkdir -p /tmp/fdaily/now
+          FV=$(python3 -c "import json;print((json.load(open('/tmp/status_ref.json',encoding='utf-8')).get('거르기') or {}).get('버전') or '')")
+          case "$FV" in D*) gh release download newmodel-store -R suoarman-cpu/Stock -p "F_$FV.tar.gz" -O /tmp/f.tar.gz && tar -xzf /tmp/f.tar.gz -C /tmp/fdaily/now;; esac
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
       - name: 재무 점수 만들기 (C0 와 같은 방식, 매번 새로 만들어지는 파일)
         run: python -u tools/chs_score.py score
       - name: 재계산해서 올라간 추천과 직접 대조 (임시 폴더, 종목·점수 출력 없음)
@@ -65,7 +72,7 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
       - name: 임시 폴더 삭제
         if: always()
-        run: rm -rf /tmp/status_ref.json /tmp/picks_ref.json /tmp/repro.txt kstock/work
+        run: rm -rf /tmp/status_ref.json /tmp/picks_ref.json /tmp/repro.txt /tmp/fdaily /tmp/f.tar.gz kstock/work
       - name: 실행 기록 저장 (비공개 저장소에만)
         if: always()
         continue-on-error: true

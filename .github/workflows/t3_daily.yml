@@ -121,6 +121,19 @@ jobs:
           KRX_ID: ${{ secrets.KRX_ID }}
           KRX_PW: ${{ secrets.KRX_PW }}
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
+      - name: 거르기 매일 학습 (오늘까지 10일 결과가 확정된 날 모두로 새로 학습 — 실패하면 지난 학습 모델로 추천)
+        id: flearn
+        continue-on-error: true
+        run: |
+          set -e
+          rm -rf /tmp/fdaily /tmp/f_history.json /tmp/fnames.txt; mkdir -p /tmp/fdaily/prev
+          gh api repos/suoarman-cpu/Stock/releases/tags/newmodel-store --paginate --jq '.assets[].name' > /tmp/fnames.txt
+          V=$(sed -n 's/^F_\(D[0-9]*\)\.tar\.gz$/\1/p' /tmp/fnames.txt | sort | tail -1)
+          if [ -n "$V" ]; then gh release download newmodel-store -R suoarman-cpu/Stock -p "F_$V.tar.gz" -O /tmp/fprev.tar.gz; tar -xzf /tmp/fprev.tar.gz -C /tmp/fdaily/prev; rm -f /tmp/fprev.tar.gz; fi
+          if grep -qx f_history.json /tmp/fnames.txt; then gh release download newmodel-store -R suoarman-cpu/Stock -p f_history.json -O /tmp/f_history.json; fi
+          timeout 30m python -u -m tools.c0_port.filter_model daily --out /tmp/fdaily/now --history /tmp/f_history.json
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
       - name: 이미 올라간 파일 목록
         run: |
           if ! gh api repos/suoarman-cpu/Stock/releases/tags/t3-daily --jq '.assets[].name' > /tmp/existing.txt 2>/tmp/existing.err; then
@@ -167,13 +180,31 @@ jobs:
           gh release upload learn-daily-store "/tmp/picks_keep/picks_plain_$D8.json" -R suoarman-cpu/Stock
         env:
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
-      - name: 거르기 실패 알림 (실패한 날은 이전 C0 순서로 올라감)
+      - name: 매일 학습 모델과 이력 보관 (비공개, 지난 버전은 덮어쓰지 않음)
+        if: steps.flearn.outcome == 'success'
+        continue-on-error: true
+        run: |
+          V=$(python3 -c "import json;print(json.load(open('/tmp/fdaily/now/record.json',encoding='utf-8'))['버전'])")
+          if grep -qx "F_$V.tar.gz" /tmp/fnames.txt; then echo "이미 있는 버전 — 올리지 않음"; exit 0; fi
+          tar -czf "/tmp/F_$V.tar.gz" -C /tmp/fdaily/now up.txt down.txt record.json
+          gh release upload newmodel-store "/tmp/F_$V.tar.gz" -R suoarman-cpu/Stock
+          gh release upload newmodel-store /tmp/f_history.json -R suoarman-cpu/Stock --clobber
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+      - name: 거르기 학습·적용 알림 (텔레그램, 종목 없음)
         continue-on-error: true
         run: |
           S=$(ls /tmp/t3out/status_*.json 2>/dev/null | head -1); [ -n "$S" ] || exit 0
-          F=$(python3 -c "import json;print((json.load(open('$S',encoding='utf-8')).get('거르기') or {}).get('상태',''))")
-          echo "거르기 상태: $F"
-          if [ "$F" = "실패" ]; then python3 tools/tg_notify.py "C0 거르기" "warning" "오늘 거르기 계산 실패 — 이전 C0 순서로 추천이 올라감"; fi
+          python3 - "$S" > /tmp/fmsg.txt <<'PY'
+          import json, sys
+          d = json.load(open(sys.argv[1], encoding="utf-8")).get("거르기") or {}
+          st, how = d.get("상태"), d.get("학습상태")
+          if st == "적용" and how == "오늘 학습": print("success"); print(f"매일 학습 완료 {d['버전']} · {d['학습끝']} 추천 결과까지 {d['학습행']}건 학습 · 오늘 추천에 적용")
+          elif st == "적용": print("warning"); print(f"오늘 학습 모델을 못 써서 {how} ({d.get('버전')})")
+          elif st == "실패": print("warning"); print("거르기 계산 실패 — 이전 C0 순서로 추천이 올라감")
+          PY
+          [ -s /tmp/fmsg.txt ] || exit 0
+          python3 tools/tg_notify.py "C0 거르기 매일 학습" "$(sed -n 1p /tmp/fmsg.txt)" "$(sed -n 2p /tmp/fmsg.txt)"
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
@@ -206,16 +237,13 @@ jobs:
         run: |
           S=$(ls /tmp/t3out/status_*.json 2>/dev/null | head -1); [ -n "$S" ] || { echo "상태 파일 없음 — 작업 실패 표시"; exit 1; }
           python3 -c "import json,sys;st=json.load(open('$S',encoding='utf-8'))['상태'];print('추천 상태:',st);sys.exit(0 if st in ('정상','이미있음') else 1)"
-      - name: 비교 기록 (이전 C0·거르기·분기 재학습 — 비공개, 추천에는 영향 없음)
+      - name: 비교 기록 (이전 C0·고정·매일 학습 — 비공개, 추천에는 영향 없음)
         continue-on-error: true
         run: |
           set -e
-          rm -rf /tmp/fstore /tmp/f_log.json; mkdir -p /tmp/fstore
-          gh api repos/suoarman-cpu/Stock/releases/tags/newmodel-store --jq '.assets[].name' > /tmp/fnames.txt
-          if grep -qx f_log.json /tmp/fnames.txt; then gh release download newmodel-store -R suoarman-cpu/Stock -p f_log.json -D /tmp; fi
-          V=$(sed -n 's/^\(R[0-9]*Q[0-9]\)_record.json$/\1/p' /tmp/fnames.txt | sort | tail -1)
-          if [ -n "$V" ]; then mkdir -p "/tmp/fstore/$V"; for f in up.txt down.txt record.json; do gh release download newmodel-store -R suoarman-cpu/Stock -p "${V}_$f" -O "/tmp/fstore/$V/$f"; done; fi
-          timeout 15m python -u -m tools.c0_port.filter_model log --models models/learning/F1 --store /tmp/fstore --log /tmp/f_log.json
+          rm -f /tmp/f_log.json
+          if grep -qx f_log.json /tmp/fnames.txt; then gh release download newmodel-store -R suoarman-cpu/Stock -p f_log.json -O /tmp/f_log.json; fi
+          timeout 15m python -u -m tools.c0_port.filter_model log --models /tmp/fdaily/now --log /tmp/f_log.json
           gh release upload newmodel-store /tmp/f_log.json -R suoarman-cpu/Stock --clobber
         env:
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
@@ -250,7 +278,7 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
       - name: 임시 폴더 삭제
         if: always()
-        run: rm -rf /tmp/t3out /tmp/existing.txt /tmp/picks_keep /tmp/finscore.json /tmp/fstore /tmp/f_log.json /tmp/fnames.txt kstock/work
+        run: rm -rf /tmp/t3out /tmp/existing.txt /tmp/picks_keep /tmp/finscore.json /tmp/fdaily /tmp/f_history.json /tmp/f_log.json /tmp/fnames.txt /tmp/fmsg.txt /tmp/F_D*.tar.gz kstock/work
 
       - name: 운영 알림 (텔레그램, 종목·점수 없음)
         if: always()
