@@ -3,9 +3,14 @@ name: 영상 추천 판단만 다시 시험
 
 on:
   workflow_dispatch:
+    inputs:
+      dates_only:
+        description: "영상을 찍은 날 찾기만 시험"
+        type: boolean
+        default: false
 
 concurrency:
-  group: video-picks
+  group: ${{ inputs.dates_only && 'video-dates' || 'video-picks' }}
   cancel-in-progress: false
 
 
@@ -13,6 +18,7 @@ permissions:
   contents: read
 
 defaults:
+
   run:
     shell: bash --noprofile --norc -c "bash --noprofile --norc -eo pipefail {0} >> /tmp/run.log 2>&1"
 
@@ -36,13 +42,24 @@ jobs:
           for N in 51270837522 51278533565; do
             gh release download video-picks-test -R suoarman-cpu/Stock -p "check1_$N.json" -D /tmp/in
           done
+          gh release download video-picks -R suoarman-cpu/Stock -p picks_20261223044618.json -D /tmp/in
         env:
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
 
       - name: 판단 두 번씩
+        if: ${{ !inputs.dates_only }}
         run: >-
           python3 -u tools/run_guard.py --label judge --out /tmp/vj --minutes 115 --release video-picks-test --
           python3 -u tools/video_judge_check.py --picks /tmp/in/check1_51270837522.json /tmp/in/check1_51278533565.json --out /tmp/vj --repeat 2
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+
+      - name: 찍은 날 찾기만
+        if: ${{ inputs.dates_only }}
+        run: >-
+          python3 -u tools/run_guard.py --label dates --out /tmp/vj --minutes 40 --release video-picks-test --
+          python3 -u tools/video_judge_check.py --picks /tmp/in/picks_20261223044618.json /tmp/in/check1_51270837522.json /tmp/in/check1_51278533565.json --out /tmp/vj --repeat 1 --dates-only
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
