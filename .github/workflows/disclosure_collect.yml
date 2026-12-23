@@ -2,8 +2,6 @@
 name: 공시 목록 받기 (이어받기, 개수만 출력)
 on:
   workflow_dispatch: {}
-  schedule:
-    - cron: "40 12 * * *"
 
 concurrency:
   group: disclosure-collect
@@ -14,7 +12,6 @@ permissions:
   contents: read
 
 defaults:
-
   run:
     shell: bash --noprofile --norc -c "bash --noprofile --norc -eo pipefail {0} >> /tmp/run.log 2>&1"
 
