@@ -6,7 +6,7 @@ on:
     inputs:
       model:
         description: "Gemini 모델 이름 (영문·숫자·점·하이픈만)"
-        default: "gemini-2.5-flash"
+        default: "gemini-3.8-flash"
       max_videos:
         description: "이번에 처리할 영상 최대 개수 (숫자)"
         default: "2"
@@ -34,6 +34,9 @@ jobs:
         with:
           repository: suoarman-cpu/Stock
           token: ${{ secrets.STOCK_TOKEN }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
 
       - name: 입력 검사
         run: |
@@ -86,10 +89,23 @@ jobs:
           MODEL: ${{ inputs.model }}
           MAXV: ${{ inputs.max_videos }}
 
+      - name: 화면 가격과 실제 주가 대조 (실패해도 추출 결과는 저장)
+        id: price
+        continue-on-error: true
+        run: |
+          ls /tmp/vp_out/picks_*.json >/dev/null 2>&1 || { echo "대조할 결과 없음"; exit 0; }
+          pip install -q pandas
+          ID=$(gh api repos/suoarman-cpu/Stock/releases/tags/bt-cache --jq '.assets[] | select(.name == "bt_cache.tar.gz") | .id')
+          mkdir -p /tmp/vp_cache
+          gh api -H "Accept: application/octet-stream" "repos/suoarman-cpu/Stock/releases/assets/$ID" | tar xzf - -C /tmp/vp_cache --wildcards --no-anchored 'snap_*.pkl' 'daily_*.pkl'
+          python3 tools/video_price_check.py --picks-dir /tmp/vp_out --cache /tmp/vp_cache/bt_cache
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+
       - name: 결과 올리기 (비공개 릴리스 video-picks, 덮어쓰기·삭제 없음)
         run: |
           gh api repos/suoarman-cpu/Stock/releases/tags/video-picks >/dev/null 2>&1 || gh release create video-picks -R suoarman-cpu/Stock -t video-picks -n "영상 종목 추출 시험 결과 (비공개)"
-          for F in /tmp/vp_out/state_*.json /tmp/vp_out/picks_*.json /tmp/vp_out/picks_*.csv; do
+          for F in /tmp/vp_out/state_*.json /tmp/vp_out/picks_*.json /tmp/vp_out/picks_*.csv /tmp/vp_out/price_check_*.csv; do
             [ -f "$F" ] || continue
             gh release upload video-picks "$F" -R suoarman-cpu/Stock
           done
@@ -103,7 +119,8 @@ jobs:
           RES=failure
           if [ -f /tmp/vp_out/status.txt ]; then RES=$(head -1 /tmp/vp_out/status.txt); fi
           SUM=$(head -1 /tmp/vp_out/summary.txt 2>/dev/null || echo "요약 없음")
-          python3 tools/tg_notify.py "영상 종목 추출 시험" "$RES" "$SUM"
+          PRICE=$(head -1 /tmp/vp_out/price_summary.txt 2>/dev/null || echo "주가 대조 안 됨")
+          python3 tools/tg_notify.py "영상 종목 추출 시험" "$RES" "$SUM / $PRICE"
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
