@@ -39,7 +39,7 @@ jobs:
       - name: 진단 (출력은 비공개 기록에만 저장, 마지막에 한 번 결과 출력)
         run: |
           set +e
-          python -u -m tools.c0_port.realrule_eval 2>&1 | tee /tmp/rr.txt
+          python -u -m tools.c0_port.realrule_check 2>&1 | tee /tmp/rr.txt
           RC=${PIPESTATUS[0]}
           python3 tools/tg_notify.py "실제 매매 방식 성적" "$([ $RC -eq 0 ] && echo success || echo failure)" "$([ $RC -eq 0 ] && echo '진단 완료 (결과는 비공개 기록)' || echo '실패 (비공개 기록 확인)')"
           exit $RC
