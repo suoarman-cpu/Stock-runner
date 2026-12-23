@@ -20,7 +20,7 @@ jobs:
 
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 130
     steps:
       - uses: actions/checkout@v4
         with:
@@ -41,8 +41,8 @@ jobs:
 
       - name: 판단 두 번씩
         run: >-
-          python3 -u tools/run_guard.py --label judge --out /tmp/vj --minutes 65 --release video-picks-test --
-          python3 -u tools/video_judge_check.py --picks /tmp/in/check1_51270837522.json /tmp/in/check1_51278533565.json --out /tmp/vj --repeat 2
+          python3 -u tools/run_guard.py --label judge --out /tmp/vj --minutes 115 --release video-picks-test --
+          python3 -u tools/video_judge_check.py --picks /tmp/in/check1_51270837522.json /tmp/in/check1_51278533565.json --out /tmp/vj --repeat 2 --list-models
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
