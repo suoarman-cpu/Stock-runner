@@ -1,0 +1,77 @@
+# 자동 생성: tools/make_runner.py (원본 Stock/.github/workflows/video_picks_check.yml) — 직접 고치지 말 것
+name: 영상 추천 분류 시험
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "추출 모델 이름 (영문·숫자·점·하이픈만)"
+        default: "gemini-3.5-flash-lite"
+
+concurrency:
+  group: video-picks
+  cancel-in-progress: false
+
+
+permissions:
+  contents: read
+
+defaults:
+
+  run:
+    shell: bash --noprofile --norc -c "bash --noprofile --norc -eo pipefail {0} >> /tmp/run.log 2>&1"
+
+jobs:
+
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: suoarman-cpu/Stock
+          token: ${{ secrets.STOCK_TOKEN }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: 대본 받기 (정답 매기기용, 분류 안 시킴)
+        run: python3 tools/video_transcript.py --urls experiments/video_picks/test_urls.txt --out /tmp/vt
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+
+      - name: 같은 영상을 두 번 따로 추출
+        run: |
+          case "$MODEL" in ""|*[!A-Za-z0-9._-]*) echo "모델 이름 형식 오류"; exit 1;; esac
+          for N in 1 2; do
+            python3 -I tools/video_picks.py --urls experiments/video_picks/test_urls.txt --state-dir /tmp/none --out "/tmp/vp$N" --model "$MODEL" --max-videos 50
+          done
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          MODEL: ${{ inputs.model }}
+
+      - name: 결과 올리기 (비공개 릴리스 video-picks-test, 덮어쓰기·삭제 없음)
+        if: always()
+        run: |
+          gh api repos/suoarman-cpu/Stock/releases/tags/video-picks-test >/dev/null 2>&1 || gh release create video-picks-test -R suoarman-cpu/Stock -t video-picks-test -n "영상 추천 분류 시험 (비공개, 통계에 쓰지 않음)"
+          mkdir -p /tmp/up
+          [ -f /tmp/vt/transcripts.json ] && cp /tmp/vt/transcripts.json "/tmp/up/transcripts_$GITHUB_RUN_ID.json"
+          for N in 1 2; do
+            for F in /tmp/vp$N/picks_*.json; do [ -f "$F" ] && cp "$F" "/tmp/up/check${N}_$GITHUB_RUN_ID.json"; done
+          done
+          for F in /tmp/up/*; do gh release upload video-picks-test "$F" -R suoarman-cpu/Stock; done
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+      - name: 실행 기록 저장 (비공개 저장소에만)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        env:
+          STOCK_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python tools/save_run_log.py
