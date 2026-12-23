@@ -28,7 +28,7 @@ jobs:
 
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
         with:
@@ -83,14 +83,18 @@ jobs:
 
       - name: 영상 종목 추출 (화면에는 건수만 출력)
         id: extract
-        run: python3 -I tools/video_picks.py --urls experiments/video_picks/urls.txt --state-dir /tmp/vp_state --out /tmp/vp_out --model "$MODEL" --max-videos "$MAXV"
+        run: >-
+          python3 -u tools/run_guard.py --label main --out /tmp/vp_out --minutes 110 --release video-picks --
+          python3 -I -u tools/video_picks.py --urls experiments/video_picks/urls.txt --state-dir /tmp/vp_state --out /tmp/vp_out --model "$MODEL" --max-videos "$MAXV" --max-minutes 95
         env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           MODEL: ${{ inputs.model }}
           MAXV: ${{ inputs.max_videos }}
 
       - name: 화면 가격과 실제 주가 대조 (실패해도 추출 결과는 저장)
         id: price
+        if: ${{ !cancelled() }}
         continue-on-error: true
         run: |
           ls /tmp/vp_out/picks_*.json >/dev/null 2>&1 || { echo "대조할 결과 없음"; exit 0; }
@@ -102,17 +106,22 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
 
-      - name: 결과 올리기 (비공개 릴리스 video-picks, 덮어쓰기·삭제 없음)
+      - name: 결과 올리기 (비공개 릴리스 video-picks, 끊겨도 끝난 영상까지 올림)
+        if: always()
         run: |
           gh api repos/suoarman-cpu/Stock/releases/tags/video-picks >/dev/null 2>&1 || gh release create video-picks -R suoarman-cpu/Stock -t video-picks -n "영상 종목 추출 시험 결과 (비공개)"
-          for F in /tmp/vp_out/state_*.json /tmp/vp_out/picks_*.json /tmp/vp_out/picks_*.csv /tmp/vp_out/price_check_*.csv; do
+          for F in /tmp/vp_out/picks_*.json /tmp/vp_out/picks_*.csv /tmp/vp_out/price_check_*.csv /tmp/vp_out/state_*.json; do
             [ -f "$F" ] || continue
             gh release upload video-picks "$F" -R suoarman-cpu/Stock
           done
         env:
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
 
-      - name: 알림 (건수만, 종목 정보 없음)
+      - name: 원인 정리 (어디서 왜 멈췄는지)
+        if: always()
+        run: python3 tools/run_guard.py --report /tmp/vp_out | tee /tmp/vp_cause.txt
+
+      - name: 알림 (건수와 끝난 모습만, 종목 정보 없음)
         if: always()
         continue-on-error: true
         run: |
@@ -120,7 +129,8 @@ jobs:
           if [ -f /tmp/vp_out/status.txt ]; then RES=$(head -1 /tmp/vp_out/status.txt); fi
           SUM=$(head -1 /tmp/vp_out/summary.txt 2>/dev/null || echo "요약 없음")
           PRICE=$(head -1 /tmp/vp_out/price_summary.txt 2>/dev/null || echo "주가 대조 안 됨")
-          python3 tools/tg_notify.py "영상 종목 추출 시험" "$RES" "$SUM / $PRICE"
+          CAUSE=$(head -1 /tmp/vp_cause.txt 2>/dev/null || echo "원인 기록 없음")
+          python3 tools/tg_notify.py "영상 종목 추출 시험" "$RES" "$SUM / $PRICE / $CAUSE"
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}

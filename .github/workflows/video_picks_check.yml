@@ -12,6 +12,9 @@ on:
         type: choice
         options: [test_urls.txt, test_urls_new.txt]
         default: test_urls.txt
+      minutes:
+        description: "단계(대본·분석 1·분석 2)마다 제한 시간(분, 1~100)"
+        default: "90"
 
 concurrency:
   group: video-picks
@@ -30,7 +33,7 @@ jobs:
 
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 330
     steps:
       - uses: actions/checkout@v4
         with:
@@ -40,35 +43,72 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: 대본 받기 (정답 매기기용, 분류 안 시킴)
-        run: python3 tools/video_transcript.py --urls "experiments/video_picks/$LIST" --out /tmp/vt
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          LIST: ${{ inputs.list }}
-
-      - name: 같은 영상을 두 번 따로 추출
+      - name: 입력 검사
+        id: input
         run: |
           case "$MODEL" in ""|*[!A-Za-z0-9._-]*) echo "모델 이름 형식 오류"; exit 1;; esac
-          for N in 1 2; do
-            python3 -I tools/video_picks.py --urls "experiments/video_picks/$LIST" --state-dir /tmp/none --out "/tmp/vp$N" --model "$MODEL" --max-videos 50
-          done
+          case "$MINUTES" in ""|*[!0-9]*) echo "minutes는 숫자"; exit 1;; esac
+          [ "$MINUTES" -ge 1 ] && [ "$MINUTES" -le 100 ] || { echo "minutes는 1~100"; exit 1; }
+        env:
+          MODEL: ${{ inputs.model }}
+          MINUTES: ${{ inputs.minutes }}
+
+      - name: 대본 받기 (정답 매기기용, 분류 안 시킴)
+        run: >-
+          python3 -u tools/run_guard.py --label transcript --out /tmp/vt --minutes "$MINUTES" --release video-picks-test --
+          python3 -u tools/video_transcript.py --urls "experiments/video_picks/$LIST" --out /tmp/vt --max-minutes "$((MINUTES * 85 / 100))"
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
           LIST: ${{ inputs.list }}
           MODEL: ${{ inputs.model }}
+          MINUTES: ${{ inputs.minutes }}
 
-      - name: 결과 올리기 (비공개 릴리스 video-picks-test, 덮어쓰기·삭제 없음)
+      - name: 추출 첫 번째 (앞 단계가 실패해도 실행)
+        if: ${{ !cancelled() && steps.input.outcome == 'success' }}
+        run: >-
+          python3 -u tools/run_guard.py --label pass1 --out /tmp/vp1 --minutes "$MINUTES" --release video-picks-test --
+          python3 -I -u tools/video_picks.py --urls "experiments/video_picks/$LIST" --state-dir /tmp/none --out /tmp/vp1 --model "$MODEL" --max-videos 50 --max-minutes "$((MINUTES * 85 / 100))"
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          LIST: ${{ inputs.list }}
+          MODEL: ${{ inputs.model }}
+          MINUTES: ${{ inputs.minutes }}
+
+      - name: 추출 두 번째 (앞 단계가 실패해도 실행)
+        if: ${{ !cancelled() && steps.input.outcome == 'success' }}
+        run: >-
+          python3 -u tools/run_guard.py --label pass2 --out /tmp/vp2 --minutes "$MINUTES" --release video-picks-test --
+          python3 -I -u tools/video_picks.py --urls "experiments/video_picks/$LIST" --state-dir /tmp/none --out /tmp/vp2 --model "$MODEL" --max-videos 50 --max-minutes "$((MINUTES * 85 / 100))"
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          LIST: ${{ inputs.list }}
+          MODEL: ${{ inputs.model }}
+          MINUTES: ${{ inputs.minutes }}
+
+      - name: 결과 올리기 (비공개 릴리스 video-picks-test, 끊겨도 끝난 영상까지 올림)
         if: always()
         run: |
           gh api repos/suoarman-cpu/Stock/releases/tags/video-picks-test >/dev/null 2>&1 || gh release create video-picks-test -R suoarman-cpu/Stock -t video-picks-test -n "영상 추천 분류 시험 (비공개, 통계에 쓰지 않음)"
           mkdir -p /tmp/up
-          [ -f /tmp/vt/transcripts.json ] && cp /tmp/vt/transcripts.json "/tmp/up/transcripts_$GITHUB_RUN_ID.json"
+          if [ -f /tmp/vt/transcripts.json ]; then cp /tmp/vt/transcripts.json "/tmp/up/transcripts_$GITHUB_RUN_ID.json"; fi
           for N in 1 2; do
-            for F in /tmp/vp$N/picks_*.json; do [ -f "$F" ] && cp "$F" "/tmp/up/check${N}_$GITHUB_RUN_ID.json"; done
+            for F in /tmp/vp$N/picks_*.json; do if [ -f "$F" ]; then cp "$F" "/tmp/up/check${N}_$GITHUB_RUN_ID.json"; fi; done
           done
-          for F in /tmp/up/*; do gh release upload video-picks-test "$F" -R suoarman-cpu/Stock; done
+          BAD=0
+          for F in /tmp/up/*; do
+            [ -f "$F" ] || continue
+            gh release upload video-picks-test "$F" -R suoarman-cpu/Stock || BAD=1
+          done
+          exit $BAD
         env:
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+
+      - name: 원인 정리 (단계별로 어디서 왜 멈췄는지)
+        if: always()
+        run: python3 tools/run_guard.py --report /tmp/vt /tmp/vp1 /tmp/vp2
       - name: 실행 기록 저장 (비공개 저장소에만)
         if: always()
         continue-on-error: true
