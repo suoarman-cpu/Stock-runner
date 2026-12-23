@@ -1,0 +1,70 @@
+# 자동 생성: tools/make_runner.py (원본 Stock/.github/workflows/c0_filter_train.yml) — 직접 고치지 말 것
+name: 거르기 학습과 대조 (비공개 보관)
+on:
+  workflow_dispatch: {}
+
+concurrency:
+  group: c0-filter-train
+  cancel-in-progress: false
+
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash --noprofile --norc -c "bash --noprofile --norc -eo pipefail {0} >> /tmp/run.log 2>&1"
+
+jobs:
+
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: suoarman-cpu/Stock
+          token: ${{ secrets.STOCK_TOKEN }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -q -r requirements.txt && pip install -q pykrx scipy lightgbm cryptography
+      - name: 데이터 복원 (내려받기만)
+        run: bash tools/cache_restore.sh
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+      - name: 재무 점수 만들기 (C0 와 같은 방식)
+        run: python -u tools/chs_score.py score
+      - name: 학습과 실제 추천 코드 대조 (개수·집계만 비공개 기록)
+        run: |
+          ln -sfn .. kstock/work
+          python -u -m tools.c0_port.filter_model train --out models/learning/F1 --version F1.0
+          python -u -m tools.c0_port.filter_model parity --models models/learning/F1
+          mkdir -p /tmp/fstore/now
+          python -u -m tools.c0_port.filter_model train --out /tmp/fstore/now --quarter
+          python -u -m tools.c0_port.filter_model log --models models/learning/F1 --store /tmp/fstore --log /tmp/f_test.json
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+      - name: 모델 파일 보관
+        run: |
+          mkdir -p /tmp/fup; V=$(python3 -c "import json;print(json.load(open('/tmp/fstore/now/record.json',encoding='utf-8'))['버전'])")
+          for f in up.txt down.txt record.json; do cp models/learning/F1/$f /tmp/fup/F1.0_$f; cp /tmp/fstore/now/$f "/tmp/fup/${V}_$f"; done
+          gh release upload newmodel-store /tmp/fup/* -R suoarman-cpu/Stock
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+      - name: 임시 파일 삭제
+        if: always()
+        run: rm -rf /tmp/fstore /tmp/fup /tmp/f_test.json kstock/work
+      - name: 실행 기록 저장 (비공개 저장소에만)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        env:
+          STOCK_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python tools/save_run_log.py

@@ -121,16 +121,6 @@ jobs:
           KRX_ID: ${{ secrets.KRX_ID }}
           KRX_PW: ${{ secrets.KRX_PW }}
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
-      - name: 새 모델 추천 (실패해도 C0 추천은 그대로 — 결과는 암호문 안에만 들어감)
-        id: newmodel
-        continue-on-error: true
-        run: |
-          rm -f /tmp/newmodel.json /tmp/n1_log.json
-          LIST=$(gh api repos/suoarman-cpu/Stock/releases/tags/newmodel-store --jq '.assets[].name') || { echo "새 모델 기록 목록 조회 실패 — 건너뜀"; exit 1; }
-          if echo "$LIST" | grep -qx n1_log.json; then gh release download newmodel-store -R suoarman-cpu/Stock -p n1_log.json -D /tmp || { echo "기록 받기 실패 — 건너뜀"; exit 1; }; fi
-          timeout 15m python -u -m tools.c0_port.new_model daily --models models/learning/N1 --log /tmp/n1_log.json --out /tmp/newmodel.json
-        env:
-          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
       - name: 이미 올라간 파일 목록
         run: |
           if ! gh api repos/suoarman-cpu/Stock/releases/tags/t3-daily --jq '.assets[].name' > /tmp/existing.txt 2>/tmp/existing.err; then
@@ -177,19 +167,13 @@ jobs:
           gh release upload learn-daily-store "/tmp/picks_keep/picks_plain_$D8.json" -R suoarman-cpu/Stock
         env:
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
-      - name: 새 모델 추천 기록 보관 (비공개, 지난 기록은 고치지 않음)
-        if: steps.newmodel.outcome == 'success'
+      - name: 거르기 실패 알림 (실패한 날은 이전 C0 순서로 올라감)
         continue-on-error: true
         run: |
-          S=$(ls /tmp/t3out/status_*.json | head -1); [ -n "$S" ] || exit 0
-          python3 -c "import json,sys;sys.exit(0 if json.load(open('$S',encoding='utf-8'))['상태']=='정상' else 3)" || exit 0
-          gh release upload newmodel-store /tmp/n1_log.json -R suoarman-cpu/Stock --clobber
-        env:
-          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
-      - name: 새 모델 실패 알림 (C0 추천에는 영향 없음)
-        if: steps.newmodel.outcome == 'failure'
-        continue-on-error: true
-        run: python3 tools/tg_notify.py "새 모델 추천" "warning" "오늘 새 모델 추천이 빠짐 (C0 추천은 그대로)"
+          S=$(ls /tmp/t3out/status_*.json 2>/dev/null | head -1); [ -n "$S" ] || exit 0
+          F=$(python3 -c "import json;print((json.load(open('$S',encoding='utf-8')).get('거르기') or {}).get('상태',''))")
+          echo "거르기 상태: $F"
+          if [ "$F" = "실패" ]; then python3 tools/tg_notify.py "C0 거르기" "warning" "오늘 거르기 계산 실패 — 이전 C0 순서로 추천이 올라감"; fi
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
@@ -222,6 +206,19 @@ jobs:
         run: |
           S=$(ls /tmp/t3out/status_*.json 2>/dev/null | head -1); [ -n "$S" ] || { echo "상태 파일 없음 — 작업 실패 표시"; exit 1; }
           python3 -c "import json,sys;st=json.load(open('$S',encoding='utf-8'))['상태'];print('추천 상태:',st);sys.exit(0 if st in ('정상','이미있음') else 1)"
+      - name: 비교 기록 (이전 C0·거르기·분기 재학습 — 비공개, 추천에는 영향 없음)
+        continue-on-error: true
+        run: |
+          set -e
+          rm -rf /tmp/fstore /tmp/f_log.json; mkdir -p /tmp/fstore
+          gh api repos/suoarman-cpu/Stock/releases/tags/newmodel-store --jq '.assets[].name' > /tmp/fnames.txt
+          if grep -qx f_log.json /tmp/fnames.txt; then gh release download newmodel-store -R suoarman-cpu/Stock -p f_log.json -D /tmp; fi
+          V=$(sed -n 's/^\(R[0-9]*Q[0-9]\)_record.json$/\1/p' /tmp/fnames.txt | sort | tail -1)
+          if [ -n "$V" ]; then mkdir -p "/tmp/fstore/$V"; for f in up.txt down.txt record.json; do gh release download newmodel-store -R suoarman-cpu/Stock -p "${V}_$f" -O "/tmp/fstore/$V/$f"; done; fi
+          timeout 15m python -u -m tools.c0_port.filter_model log --models models/learning/F1 --store /tmp/fstore --log /tmp/f_log.json
+          gh release upload newmodel-store /tmp/f_log.json -R suoarman-cpu/Stock --clobber
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
       - name: 수급·지수·공매도 매일 받기 (실패해도 추천은 영향 없음 — 오류면 이번 받은 분만 건너뜀)
         id: coll
         if: always()
@@ -253,7 +250,7 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
       - name: 임시 폴더 삭제
         if: always()
-        run: rm -rf /tmp/t3out /tmp/existing.txt /tmp/picks_keep /tmp/finscore.json /tmp/newmodel.json /tmp/n1_log.json kstock/work
+        run: rm -rf /tmp/t3out /tmp/existing.txt /tmp/picks_keep /tmp/finscore.json /tmp/fstore /tmp/f_log.json /tmp/fnames.txt kstock/work
 
       - name: 운영 알림 (텔레그램, 종목·점수 없음)
         if: always()
