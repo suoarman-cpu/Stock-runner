@@ -1,0 +1,65 @@
+# 자동 생성: tools/make_runner.py (원본 Stock/.github/workflows/c0_label5.yml) — 직접 고치지 말 것
+name: 거르기 5일 정답 시험 (탐색, 올리지 않음)
+
+on:
+  workflow_dispatch: {}
+
+concurrency:
+  group: c0-label5
+  cancel-in-progress: false
+
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash --noprofile --norc -c "bash --noprofile --norc -eo pipefail {0} >> /tmp/run.log 2>&1"
+
+jobs:
+
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: suoarman-cpu/Stock
+          token: ${{ secrets.STOCK_TOKEN }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -q -r requirements.txt && pip install -q pykrx scipy lightgbm cryptography
+      - name: 데이터 복원 (내려받기만)
+        run: bash tools/cache_restore.sh
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+      - name: 재무 점수 만들기 (C0 와 같은 방식)
+        run: python -u tools/chs_score.py score
+      - name: 진단 (출력은 비공개 기록에만 저장, 마지막에 한 번 결과 출력)
+        run: |
+          set +e
+          python -u -m tools.c0_port.reallabel_eval --five 2>&1 | tee /tmp/l5t.txt
+          RC=${PIPESTATUS[0]}
+          python3 tools/tg_notify.py "거르기 5일 정답 시험" "$([ $RC -eq 0 ] && echo success || echo failure)" "$([ $RC -eq 0 ] && echo '진단 완료 (결과는 비공개 기록)' || echo '실패 (비공개 기록 확인)')"
+          exit $RC
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      - name: 임시 파일 삭제
+        if: always()
+        run: rm -rf /tmp/l5t.txt
+      - name: 실행 기록 저장 (비공개 저장소에만)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        env:
+          STOCK_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python tools/save_run_log.py
