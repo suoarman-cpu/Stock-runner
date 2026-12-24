@@ -53,6 +53,12 @@ jobs:
           MODEL: ${{ inputs.model }}
           MINUTES: ${{ inputs.minutes }}
 
+      - name: 영상이 허용한 채널의 것인지 확인 (아니면 분석하지 않음)
+        id: source
+        run: python3 -u tools/video_source_check.py --urls "experiments/video_picks/$LIST" --out /tmp/vs --channels experiments/video_picks/channels.txt
+        env:
+          LIST: ${{ inputs.list }}
+
       - name: 대본 받기 (정답 매기기용, 분류 안 시킴)
         run: >-
           python3 -u tools/run_guard.py --label transcript --out /tmp/vt --minutes "$MINUTES" --release video-picks-test --
@@ -65,7 +71,7 @@ jobs:
           MINUTES: ${{ inputs.minutes }}
 
       - name: 추출 첫 번째 (앞 단계가 실패해도 실행)
-        if: ${{ !cancelled() && steps.input.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.source.outcome == 'success' }}
         run: >-
           python3 -u tools/run_guard.py --label pass1 --out /tmp/vp1 --minutes "$MINUTES" --release video-picks-test --
           python3 -I -u tools/video_picks.py --urls "experiments/video_picks/$LIST" --state-dir /tmp/none --out /tmp/vp1 --model "$MODEL" --max-videos 50 --max-minutes "$((MINUTES * 85 / 100))"
@@ -77,7 +83,7 @@ jobs:
           MINUTES: ${{ inputs.minutes }}
 
       - name: 추출 두 번째 (앞 단계가 실패해도 실행)
-        if: ${{ !cancelled() && steps.input.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.source.outcome == 'success' }}
         run: >-
           python3 -u tools/run_guard.py --label pass2 --out /tmp/vp2 --minutes "$MINUTES" --release video-picks-test --
           python3 -I -u tools/video_picks.py --urls "experiments/video_picks/$LIST" --state-dir /tmp/none --out /tmp/vp2 --model "$MODEL" --max-videos 50 --max-minutes "$((MINUTES * 85 / 100))"

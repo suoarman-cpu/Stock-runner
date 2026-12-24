@@ -47,6 +47,9 @@ jobs:
           MODEL: ${{ inputs.model }}
           MAXV: ${{ inputs.max_videos }}
 
+      - name: 영상이 허용한 채널의 것인지 확인 (아니면 분석하지 않음)
+        run: python3 -u tools/video_source_check.py --urls experiments/video_picks/urls.txt --out /tmp/vs --channels experiments/video_picks/channels.txt
+
       - name: 이전 처리 기록 내려받기 (비공개 릴리스 video-picks, 없으면 첫 실행)
         run: |
           mkdir -p /tmp/vp_state
