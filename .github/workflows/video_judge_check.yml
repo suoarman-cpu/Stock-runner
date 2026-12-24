@@ -39,10 +39,7 @@ jobs:
       - name: 이전 시험의 대본 내려받기 (비공개 릴리스)
         run: |
           mkdir -p /tmp/in
-          for N in 51270837522 51278533565; do
-            gh release download video-picks-test -R suoarman-cpu/Stock -p "check1_$N.json" -D /tmp/in
-          done
-          gh release download video-picks -R suoarman-cpu/Stock -p picks_20261223044618.json -D /tmp/in
+          gh release download video-picks-test -R suoarman-cpu/Stock -p "check1_51542810031.json" -D /tmp/in
         env:
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
 
@@ -50,7 +47,7 @@ jobs:
         if: ${{ !inputs.dates_only }}
         run: >-
           python3 -u tools/run_guard.py --label judge --out /tmp/vj --minutes 115 --release video-picks-test --
-          python3 -u tools/video_judge_check.py --picks /tmp/in/check1_51270837522.json /tmp/in/check1_51278533565.json --out /tmp/vj --repeat 2
+          python3 -u tools/video_judge_check.py --picks /tmp/in/check1_51542810031.json --out /tmp/vj --repeat 2
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
@@ -59,7 +56,7 @@ jobs:
         if: ${{ inputs.dates_only }}
         run: >-
           python3 -u tools/run_guard.py --label dates --out /tmp/vj --minutes 40 --release video-picks-test --
-          python3 -u tools/video_judge_check.py --picks /tmp/in/picks_20261223044618.json /tmp/in/check1_51270837522.json /tmp/in/check1_51278533565.json --out /tmp/vj --repeat 1 --dates-only
+          python3 -u tools/video_judge_check.py --picks /tmp/in/check1_51542810031.json --out /tmp/vj --repeat 1 --dates-only
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
