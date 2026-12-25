@@ -11,6 +11,7 @@ concurrency:
 
 permissions:
   contents: read
+  actions: write
 
 defaults:
   run:
@@ -37,8 +38,17 @@ jobs:
       - name: 전체 재무제표 받기 (이어받기, 건수만 출력)
         run: python -u tools/fscore_collect.py 2024 2023 2022 2021 2020 2019 2018 2017 2016 2015
         env:
-          MAX_REQ: "14000"
+          MAX_REQ: "19000"
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+      - name: 모두 받았으면 비교 시험 시작
+        run: |
+          if [ -f /tmp/fs_hist_done.json ]; then
+            GH_TOKEN=${{ github.token }} gh workflow run c0_score3.yml -R suoarman-cpu/stock-runner && echo "비교 시험 시작"
+          else
+            echo "아직 다 안 받음"
+          fi
+        env:
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
       - name: 임시 파일 삭제
         if: always()
