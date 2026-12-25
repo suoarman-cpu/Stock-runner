@@ -1,0 +1,69 @@
+# 자동 생성: tools/make_runner.py (원본 Stock/.github/workflows/fscore.yml) — 직접 고치지 말 것
+name: 재무점수 만들기 (전체 재무제표 받기·계산)
+
+on:
+  workflow_dispatch: {}
+
+concurrency:
+  group: fscore
+  cancel-in-progress: false
+
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash --noprofile --norc -c "bash --noprofile --norc -eo pipefail {0} >> /tmp/run.log 2>&1"
+
+jobs:
+
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: suoarman-cpu/Stock
+          token: ${{ secrets.STOCK_TOKEN }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -q -r requirements.txt
+      - name: 데이터 복원 (내려받기만)
+        run: bash tools/cache_restore.sh
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+      - name: 전체 재무제표 받기 (이어받기, 건수만 출력)
+        run: python -u tools/fscore_collect.py 2025
+        env:
+          MAX_REQ: "9000"
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+      - name: 점수 계산과 자료 확인 (출력은 비공개 기록에만)
+        run: |
+          set +e
+          python -u tools/fscore_run.py 2025 2>&1 | tee /tmp/fsr.txt
+          RC=${PIPESTATUS[0]}
+          python3 tools/tg_notify.py "재무점수 만들기" "$([ $RC -eq 0 ] && echo success || echo failure)" "$([ $RC -eq 0 ] && echo '계산 완료 (결과는 비공개 기록)' || echo '실패 (비공개 기록 확인)')"
+          exit $RC
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      - name: 임시 파일 삭제
+        if: always()
+        run: rm -f /tmp/fsr.txt /tmp/fs_*.pkl.gz /tmp/fscore_*.pkl.gz
+      - name: 실행 기록 저장 (비공개 저장소에만)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        env:
+          STOCK_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python tools/save_run_log.py
