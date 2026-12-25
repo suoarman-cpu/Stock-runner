@@ -1,5 +1,5 @@
-# 자동 생성: tools/make_runner.py (원본 Stock/.github/workflows/xbrl_probe.yml) — 직접 고치지 말 것
-name: 재무 원본 주석 시험
+# 자동 생성: tools/make_runner.py (원본 Stock/.github/workflows/xbrl_depr.yml) — 직접 고치지 말 것
+name: 재무 원본 주석 받기
 
 on:
   workflow_dispatch: {}
@@ -20,7 +20,7 @@ jobs:
 
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 330
     steps:
       - uses: actions/checkout@v4
         with:
@@ -30,8 +30,8 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install -q -r requirements.txt
-      - name: 원본에 감가상각비가 있는지 시험
-        run: python -u tools/xbrl_probe.py
+      - name: 원본 주석에서 감가상각비 받기
+        run: python -u tools/xbrl_depr.py 2025 3000
         env:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
