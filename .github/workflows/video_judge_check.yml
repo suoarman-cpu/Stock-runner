@@ -8,6 +8,14 @@ on:
         description: "영상을 찍은 날 찾기만 시험"
         type: boolean
         default: false
+      runs:
+        description: "대본을 가져올 실행 번호 (숫자, 여러 개면 빈칸으로 나눔)"
+        default: "51542810031"
+      repeat:
+        description: "판단을 몇 번씩 (1~3)"
+        type: choice
+        options: ["1", "2", "3"]
+        default: "2"
 
 concurrency:
   group: ${{ inputs.dates_only && 'video-dates' || 'video-picks' }}
@@ -38,25 +46,28 @@ jobs:
 
       - name: 이전 시험의 대본 내려받기 (비공개 릴리스)
         run: |
+          case "$RUNS" in ""|*[!0-9" "]*) echo "실행 번호 형식 오류"; exit 1;; esac
           mkdir -p /tmp/in
-          gh release download video-picks-test -R suoarman-cpu/Stock -p "check1_51542810031.json" -D /tmp/in
+          for R in $RUNS; do gh release download video-picks-test -R suoarman-cpu/Stock -p "check1_$R.json" -D /tmp/in; done
         env:
+          RUNS: ${{ inputs.runs }}
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
 
       - name: 판단 두 번씩
         if: ${{ !inputs.dates_only }}
         run: >-
           python3 -u tools/run_guard.py --label judge --out /tmp/vj --minutes 115 --release video-picks-test --
-          python3 -u tools/video_judge_check.py --picks /tmp/in/check1_51542810031.json --out /tmp/vj --repeat 2
+          python3 -u tools/video_judge_check.py --picks /tmp/in/*.json --out /tmp/vj --repeat "$REPEAT"
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          REPEAT: ${{ inputs.repeat }}
 
       - name: 찍은 날 찾기만
         if: ${{ inputs.dates_only }}
         run: >-
           python3 -u tools/run_guard.py --label dates --out /tmp/vj --minutes 40 --release video-picks-test --
-          python3 -u tools/video_judge_check.py --picks /tmp/in/check1_51542810031.json --out /tmp/vj --repeat 1 --dates-only
+          python3 -u tools/video_judge_check.py --picks /tmp/in/*.json --out /tmp/vj --repeat 1 --dates-only
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
