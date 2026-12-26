@@ -52,9 +52,13 @@ jobs:
       - name: 오늘 올라간 추천이 바뀐 코드로도 똑같이 나오는지 (적용 전 날짜)
         run: |
           ln -sfn .. kstock/work
+          rm -rf /tmp/fdaily; mkdir -p /tmp/fdaily/now          # 그날 실제로 쓴 매일 학습 거르기 모델
+          if gh release download newmodel-store -R suoarman-cpu/Stock -p "F_D$D.tar.gz" -O /tmp/fused.tar.gz; then tar -xzf /tmp/fused.tar.gz -C /tmp/fdaily/now; rm -f /tmp/fused.tar.gz; else echo "그날 매일 학습 모델 없음"; fi
           set +e
           python3 -I tools/c0_repro_check.py --day "$D" --status /tmp/status_ref.json --picks /tmp/picks_ref.json
           echo "재현 종료코드 $? (0=재현 확인, 1=불일치, 2=계산 못 함)"
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
       - name: 거르기를 넣은 전체 과정 연습 (임시 폴더, 개수만)
         run: |
           rm -rf /tmp/fdaily /tmp/fh.json /tmp/disc /tmp/f2daily /tmp/f2h.json
