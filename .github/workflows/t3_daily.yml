@@ -134,6 +134,25 @@ jobs:
           timeout 30m python -u -m tools.c0_port.filter_model daily --out /tmp/fdaily/now --history /tmp/f_history.json
         env:
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+      - name: 공시 목록 어제까지 받기 (실패하면 이전 거르기로 추천)
+        continue-on-error: true
+        run: timeout 15m python -u tools/disc_daily.py --out /tmp/disc
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+      - name: 예상수익(F2) 매일 학습 (확정된 결과 모두로 새로 학습 — 실패하면 지난 F2 모델, 그것도 없으면 이전 거르기)
+        id: f2learn
+        continue-on-error: true
+        run: |
+          set -e
+          rm -rf /tmp/f2daily /tmp/f2_history.json /tmp/f2names.txt; mkdir -p /tmp/f2daily/prev
+          gh api repos/suoarman-cpu/Stock/releases/tags/newmodel-store --paginate --jq '.assets[].name' > /tmp/f2names.txt
+          V=$(sed -n 's/^F2_\(D[0-9]*\)\.tar\.gz$/\1/p' /tmp/f2names.txt | sort | tail -1)
+          if [ -n "$V" ]; then gh release download newmodel-store -R suoarman-cpu/Stock -p "F2_$V.tar.gz" -O /tmp/f2prev.tar.gz; tar -xzf /tmp/f2prev.tar.gz -C /tmp/f2daily/prev; rm -f /tmp/f2prev.tar.gz; fi
+          if grep -qx f2_history.json /tmp/f2names.txt; then gh release download newmodel-store -R suoarman-cpu/Stock -p f2_history.json -O /tmp/f2_history.json; fi
+          timeout 30m python -u -m tools.c0_port.filter2 daily --out /tmp/f2daily/now --disc /tmp/disc --history /tmp/f2_history.json
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
       - name: 이미 올라간 파일 목록
         run: |
           if ! gh api repos/suoarman-cpu/Stock/releases/tags/t3-daily --jq '.assets[].name' > /tmp/existing.txt 2>/tmp/existing.err; then
@@ -191,6 +210,17 @@ jobs:
           gh release upload newmodel-store /tmp/f_history.json -R suoarman-cpu/Stock --clobber
         env:
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+      - name: 예상수익(F2) 모델과 이력 보관 (비공개, 지난 버전은 덮어쓰지 않음)
+        if: steps.f2learn.outcome == 'success'
+        continue-on-error: true
+        run: |
+          V=$(python3 -c "import json;print(json.load(open('/tmp/f2daily/now/record.json',encoding='utf-8'))['버전'].split('-')[1])")
+          if grep -qx "F2_$V.tar.gz" /tmp/f2names.txt; then echo "이미 있는 버전 — 올리지 않음"; exit 0; fi
+          tar -czf "/tmp/F2_$V.tar.gz" -C /tmp/f2daily/now expect.txt record.json
+          gh release upload newmodel-store "/tmp/F2_$V.tar.gz" -R suoarman-cpu/Stock
+          gh release upload newmodel-store /tmp/f2_history.json -R suoarman-cpu/Stock --clobber
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
       - name: 거르기 학습·적용 알림 (텔레그램, 종목 없음)
         continue-on-error: true
         run: |
@@ -199,7 +229,9 @@ jobs:
           import json, sys
           d = json.load(open(sys.argv[1], encoding="utf-8")).get("거르기") or {}
           st, how = d.get("상태"), d.get("학습상태")
-          if st == "적용" and how == "오늘 학습": print("success"); print(f"매일 학습 완료 {d['버전']} · {d['학습끝']} 추천 결과까지 {d['학습행']}건 학습 · 오늘 추천에 적용")
+          old = not str(d.get("버전", "")).startswith("F2-") and "F2 못 씀" in str(d.get("사유", ""))
+          if old: print("warning"); print(f"새 모델(예상수익·공시)을 못 써서 이전 거르기 {d.get('버전')} 로 추천")
+          elif st == "적용" and how == "오늘 학습": print("success"); print(f"매일 학습 완료 {d['버전']} · {d['학습끝']} 추천 결과까지 {d['학습행']}건 학습 · 오늘 추천에 적용")
           elif st == "적용": print("warning"); print(f"오늘 학습 모델을 못 써서 {how} ({d.get('버전')})")
           elif st == "실패": print("warning"); print("거르기 계산 실패 — 이전 C0 순서로 추천이 올라감")
           PY
@@ -243,7 +275,7 @@ jobs:
           set -e
           rm -f /tmp/f_log.json
           if grep -qx f_log.json /tmp/fnames.txt; then gh release download newmodel-store -R suoarman-cpu/Stock -p f_log.json -O /tmp/f_log.json; fi
-          timeout 15m python -u -m tools.c0_port.filter_model log --models /tmp/fdaily/now --log /tmp/f_log.json
+          timeout 15m python -u -m tools.c0_port.filter_model log --models /tmp/fdaily/now --log /tmp/f_log.json --models2 /tmp/f2daily/now
           gh release upload newmodel-store /tmp/f_log.json -R suoarman-cpu/Stock --clobber
         env:
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
@@ -278,7 +310,7 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
       - name: 임시 폴더 삭제
         if: always()
-        run: rm -rf /tmp/t3out /tmp/existing.txt /tmp/picks_keep /tmp/finscore.json /tmp/fdaily /tmp/f_history.json /tmp/f_log.json /tmp/fnames.txt /tmp/fmsg.txt /tmp/F_D*.tar.gz kstock/work
+        run: rm -rf /tmp/t3out /tmp/existing.txt /tmp/picks_keep /tmp/finscore.json /tmp/fdaily /tmp/f_history.json /tmp/f_log.json /tmp/fnames.txt /tmp/fmsg.txt /tmp/F_D*.tar.gz /tmp/disc /tmp/f2daily /tmp/f2_history.json /tmp/f2names.txt /tmp/F2_D*.tar.gz kstock/work
 
       - name: 운영 알림 (텔레그램, 종목·점수 없음)
         if: always()
