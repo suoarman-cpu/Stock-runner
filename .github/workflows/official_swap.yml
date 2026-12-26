@@ -1,0 +1,88 @@
+# 자동 생성: tools/make_runner.py (원본 Stock/.github/workflows/official_swap.yml) — 직접 고치지 말 것
+name: 12-24 공식 추천 교체 (1회, 사용자 지시 2026-12-26)
+
+on:
+  workflow_dispatch: {}
+
+concurrency:
+  group: bt-cache
+  cancel-in-progress: false
+
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash --noprofile --norc -c "bash --noprofile --norc -eo pipefail {0} >> /tmp/run.log 2>&1"
+
+jobs:
+
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: suoarman-cpu/Stock
+          token: ${{ secrets.STOCK_TOKEN }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -q -r requirements.txt && pip install -q pykrx scipy lightgbm cryptography
+      - name: 데이터 복원 (내려받기만)
+        run: bash tools/cache_restore.sh
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+      - name: 재무 점수 만들기
+        run: python -u tools/chs_score.py score
+      - name: 추천 화면용 재무점수 (실패해도 계속)
+        continue-on-error: true
+        run: timeout 15m python -u tools/fin_score_daily.py
+        env:
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+      - name: 공시 목록
+        run: python -u tools/disc_daily.py --out /tmp/disc
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+      - name: 새 모델 학습과 모델 보관 (비공개, 덮어쓰지 않음)
+        run: |
+          set -e
+          rm -rf /tmp/f2daily /tmp/f2_history.json
+          python -u -m tools.c0_port.filter2 daily --out /tmp/f2daily/now --disc /tmp/disc --history /tmp/f2_history.json
+          if ! gh api repos/suoarman-cpu/Stock/releases/tags/newmodel-store --paginate --jq '.assets[].name' | grep -qx F2_D20261224.tar.gz; then
+            tar -czf /tmp/F2_D20261224.tar.gz -C /tmp/f2daily/now expect.txt record.json
+            gh release upload newmodel-store /tmp/F2_D20261224.tar.gz -R suoarman-cpu/Stock
+            gh release upload newmodel-store /tmp/f2_history.json -R suoarman-cpu/Stock --clobber
+          fi
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+      - name: 원래 파일 보관 뒤 교체
+        run: |
+          set -e
+          rm -rf /tmp/orig; mkdir -p /tmp/orig
+          gh release download t3-daily -R suoarman-cpu/Stock -p status_20261224.json -D /tmp/orig
+          gh release download learn-daily-store -R suoarman-cpu/Stock -p picks_plain_20261224.json -D /tmp/orig
+          ln -sfn .. kstock/work
+          python3 -I tools/official_swap.py --orig /tmp/orig --models /tmp/f2daily --disc /tmp/disc
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+      - name: 임시 파일 삭제
+        if: always()
+        run: rm -rf /tmp/orig /tmp/disc /tmp/f2daily /tmp/f2_history.json /tmp/F2_D20261224.tar.gz /tmp/finscore.json kstock/work
+      - name: 실행 기록 저장 (비공개 저장소에만)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        env:
+          STOCK_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python tools/save_run_log.py
