@@ -31,7 +31,7 @@ jobs:
           python-version: "3.11"
       - run: pip install -q -r requirements.txt
       - name: 본문 표에서 신용등급 받기
-        run: for y in 2022 2021 2020 2019 2018 2017 2016 2015; do python -u tools/doc_rating.py $y 3000; done
+        run: for y in 2018 2017 2016; do python -u tools/doc_rating.py $y 3000; done
         env:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
