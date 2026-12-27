@@ -1,0 +1,80 @@
+# 자동 생성: tools/make_runner.py (원본 Stock/.github/workflows/l_univ_build.yml) — 직접 고치지 말 것
+name: 전체 종목 지표 만들기 (비공개 저장)
+
+on:
+  workflow_dispatch:
+    inputs:
+      code_ref:
+        description: "가져올 Stock 브랜치 (기본: main)"
+        required: false
+        default: ""
+      years:
+        description: "계산할 해 목록 (비우면 2017~2026)"
+        required: false
+        default: ""
+
+
+permissions:
+  contents: read
+
+defaults:
+
+  run:
+    shell: bash --noprofile --norc -c "bash --noprofile --norc -eo pipefail {0} >> /tmp/run.log 2>&1"
+
+jobs:
+
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        year: ${{ fromJSON(inputs.years || '[2017,2018,2019,2020,2021,2022,2023,2024,2025,2026]') }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: suoarman-cpu/Stock
+          token: ${{ secrets.STOCK_TOKEN }}
+          ref: ${{ inputs.code_ref || 'main' }}
+
+      - name: Python 설정
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: 의존성 설치
+        run: |
+          python -m pip install --disable-pip-version-check -r requirements.txt
+          python -m pip install --disable-pip-version-check scipy lightgbm scikit-learn psutil TA-Lib
+
+      - name: 일봉 캐시 복원
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+        run: bash tools/cache_restore.sh >/tmp/cache_restore.log 2>&1 || { echo "일봉 캐시 복원 실패"; exit 1; }
+
+      - name: 한 해 계산과 비공개 보관
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          PYTHONPATH: .
+        run: |
+          python -W ignore tools/l_univ_build.py ${{ matrix.year }} data/bt_cache/v2 /tmp/l_univ_${{ matrix.year }}.npz
+          gh release upload bt-cache /tmp/l_univ_${{ matrix.year }}.npz -R suoarman-cpu/Stock --clobber >/dev/null
+          echo "보관 완료"
+
+      - name: 임시 파일 정리
+        if: always()
+        run: rm -rf /tmp/l_univ_* data/bt_cache
+      - name: 실행 기록 저장 (비공개 저장소에만)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        env:
+          STOCK_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python tools/save_run_log.py
