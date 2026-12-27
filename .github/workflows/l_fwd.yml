@@ -1,0 +1,87 @@
+# 자동 생성: tools/make_runner.py (원본 Stock/.github/workflows/l_fwd.yml) — 직접 고치지 말 것
+name: 새 바탕 매일 기록 (비공개 저장)
+
+on:
+  workflow_run:
+    workflows: ["C0 매일 추천 (암호문만 올림)"]
+    types: [completed]
+    branches: [main]
+
+  workflow_dispatch:
+    inputs:
+      code_ref:
+        description: "가져올 Stock 브랜치 (기본: main)"
+        required: false
+        default: ""
+
+
+concurrency:
+  group: l-fwd
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+defaults:
+
+  run:
+    shell: bash --noprofile --norc -c "bash --noprofile --norc -eo pipefail {0} >> /tmp/run.log 2>&1"
+
+jobs:
+
+  record:
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: suoarman-cpu/Stock
+          token: ${{ secrets.STOCK_TOKEN }}
+          ref: ${{ inputs.code_ref || 'main' }}
+
+      - name: Python 설정
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: 의존성 설치
+        run: |
+          python -m pip install --disable-pip-version-check -r requirements.txt
+          python -m pip install --disable-pip-version-check scipy lightgbm scikit-learn psutil TA-Lib
+
+      - name: 일봉 캐시 복원
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+        run: bash tools/cache_restore.sh >/tmp/cache_restore.log 2>&1 || { echo "일봉 캐시 복원 실패"; exit 1; }
+
+      - name: 오늘 종목 기록과 지난 기록 채점
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          PYTHONPATH: .
+        run: |
+          mkdir -p /tmp/fwd
+          RID=$(gh api repos/suoarman-cpu/Stock/releases/tags/bt-cache --jq .id)
+          gh api --paginate "repos/suoarman-cpu/Stock/releases/$RID/assets?per_page=100" --jq '.[] | select(.name|startswith("l_fwd_")) | "\(.id) \(.name)"' > /tmp/fwd_list.txt
+          while read i n; do gh api -H "Accept: application/octet-stream" "repos/suoarman-cpu/Stock/releases/assets/$i" > "/tmp/fwd/$n"; done < /tmp/fwd_list.txt
+          python -W ignore tools/l_fwd.py data/bt_cache/v2 /tmp/fwd
+          if [ -f /tmp/fwd/새기록.txt ]; then gh release upload bt-cache "/tmp/fwd/$(cat /tmp/fwd/새기록.txt)" -R suoarman-cpu/Stock >/dev/null; fi
+          gh release upload bt-cache /tmp/fwd/l_fwd_score.json -R suoarman-cpu/Stock --clobber >/dev/null
+          echo "보관 완료"
+
+      - name: 임시 파일 정리
+        if: always()
+        run: rm -rf /tmp/fwd /tmp/fwd_list.txt data/bt_cache
+      - name: 실행 기록 저장 (비공개 저장소에만)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        env:
+          STOCK_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python tools/save_run_log.py
