@@ -31,7 +31,7 @@ jobs:
           python-version: "3.11"
       - run: pip install -q -r requirements.txt
       - name: XBRL 항목 받기
-        run: python -u tools/xbrl_addback.py 2022:100 2019:100 2016:100 2025:3000
+        run: python -u tools/xbrl_addback.py 2024:100 2023:100
         env:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
