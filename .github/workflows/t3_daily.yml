@@ -152,7 +152,7 @@ jobs:
         run: |
           set -e
           rm -rf /tmp/d1daily /tmp/d1_history.json /tmp/d1names.txt /tmp/fs; mkdir -p /tmp/d1daily/prev
-          timeout 10m python -u -m tools.c0_port.d1 fetch --fs /tmp/fs
+          timeout 25m python -u -m tools.c0_port.d1 fetch --fs /tmp/fs
           gh api repos/suoarman-cpu/Stock/releases/tags/newmodel-store --paginate --jq '.assets[].name' > /tmp/d1names.txt
           V=$(sed -n 's/^D1_\(D[0-9]*\)\.tar\.gz$/\1/p' /tmp/d1names.txt | sort | tail -1)
           if [ -n "$V" ]; then gh release download newmodel-store -R suoarman-cpu/Stock -p "D1_$V.tar.gz" -O /tmp/d1prev.tar.gz; tar -xzf /tmp/d1prev.tar.gz -C /tmp/d1daily/prev; rm -f /tmp/d1prev.tar.gz; fi

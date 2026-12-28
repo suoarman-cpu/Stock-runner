@@ -52,7 +52,7 @@ jobs:
         run: |
           set -e
           rm -rf /tmp/d1daily /tmp/d1_history.json /tmp/fs; mkdir -p /tmp/d1daily
-          timeout 10m python -u -m tools.c0_port.d1 fetch --fs /tmp/fs
+          timeout 25m python -u -m tools.c0_port.d1 fetch --fs /tmp/fs
           timeout 60m python -u -m tools.c0_port.d1 daily --out /tmp/d1daily/now --fs /tmp/fs --disc /tmp/disc --history /tmp/d1_history.json
           if ! gh api repos/suoarman-cpu/Stock/releases/tags/newmodel-store --paginate --jq '.assets[].name' | grep -qx D1_D20261224.tar.gz; then
             tar -czf /tmp/D1_D20261224.tar.gz -C /tmp/d1daily/now expect.txt record.json

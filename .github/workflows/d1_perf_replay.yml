@@ -44,7 +44,7 @@ jobs:
       - name: 재계산
         run: |
           set -e
-          timeout 10m python -u -m tools.c0_port.d1 fetch --fs /tmp/fs
+          timeout 25m python -u -m tools.c0_port.d1 fetch --fs /tmp/fs
           python -u -m tools.d1_perf_replay --shard ${{ matrix.shard }} --shards 6 --out /tmp/d1perf_20261224_${{ matrix.shard }}.csv --fs /tmp/fs --disc /tmp/disc
         env:
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
