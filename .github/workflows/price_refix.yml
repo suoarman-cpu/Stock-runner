@@ -1,0 +1,68 @@
+# 자동 생성: tools/make_runner.py (원본 Stock/.github/workflows/price_refix.yml) — 직접 고치지 말 것
+name: 주가 종가 바로잡기 (1회, 사용자 지시 2026-12-29)
+
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "강제로 다시 받을 날(YYYYMMDD, 쉼표). 어긋난 날은 자동으로 찾음"
+        default: "20261229"
+
+concurrency:
+  group: bt-cache
+  cancel-in-progress: false
+
+
+permissions:
+  contents: read
+
+defaults:
+
+  run:
+    shell: bash --noprofile --norc -c "bash --noprofile --norc -eo pipefail {0} >> /tmp/run.log 2>&1"
+
+jobs:
+
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: suoarman-cpu/Stock
+          token: ${{ secrets.STOCK_TOKEN }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -q -r requirements.txt && pip install -q pykrx scipy
+      - name: 데이터 복원
+        run: bash tools/cache_restore.sh
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+      - name: 어긋난 날 다시 받고 수정주가 다시 만들기
+        run: timeout 60m python -u tools/collect_v2.py
+        env:
+          STAGE: price
+          DAILY: "1"
+          MIDSAVE: "0"
+          REFIX_DAYS: ${{ inputs.days }}
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
+      - name: 저장 (바꾸기 전 자료는 이전 보관본으로 남음)
+        run: bash tools/cache_save.sh
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+      - name: 실행 기록 저장 (비공개 저장소에만)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        env:
+          STOCK_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python tools/save_run_log.py
