@@ -1,0 +1,98 @@
+# 자동 생성: tools/make_runner.py (원본 Stock/.github/workflows/l_rebuild.yml) — 직접 고치지 말 것
+name: V2·V3 다시 학습 (주가 바로잡은 뒤, 사용자 지시 2026-12-29)
+
+on:
+  workflow_dispatch:
+    inputs:
+      from:
+        description: "다시 학습할 첫 날 YYYYMMDD"
+        default: "20261124"
+      apply:
+        description: "true 면 백업 확인 뒤 보관소에 반영"
+        default: "false"
+
+concurrency:
+  group: kaggle-learn-daily
+  cancel-in-progress: false
+
+
+permissions:
+  contents: read
+
+defaults:
+
+  run:
+    shell: bash --noprofile --norc -c "bash --noprofile --norc -eo pipefail {0} >> /tmp/run.log 2>&1"
+
+jobs:
+
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: suoarman-cpu/Stock
+          token: ${{ secrets.STOCK_TOKEN }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -q -r requirements.txt && python -m pip install -q six scipy lightgbm cryptography scikit-learn psutil
+      - name: 일봉 캐시 복원
+        run: bash tools/cache_restore.sh
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+      - name: 학습 보관소 내려받기와 되돌리기 (작업 사본만)
+        run: |
+          set -e
+          mkdir -p /tmp/lr/assets /tmp/lr/c0status /tmp/lr/store /tmp/lr/snap
+          gh release download learn-daily-store -R suoarman-cpu/Stock --dir /tmp/lr/assets >/dev/null
+          gh release download t3-daily -R suoarman-cpu/Stock --pattern 'status_*.json' --dir /tmp/lr/c0status >/dev/null
+          python tools/l_rebuild.py restore --assets /tmp/lr/assets --store /tmp/lr/store --from "${{ inputs.from }}"
+          python - <<'PY'
+          import pathlib, shutil
+          st = pathlib.Path("/tmp/lr/store"); last = max(p.name for p in (st / "days").iterdir())
+          shutil.rmtree(st / "days" / last)
+          for p in (st / "status").glob(f"*{last}*"): p.unlink()
+          open("/tmp/lr/day", "w").write(last); print("마지막 날", last)
+          PY
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+      - name: 하루씩 다시 학습
+        run: |
+          set -e
+          ln -sfn .. kstock/work
+          D=$(cat /tmp/lr/day)
+          python kaggle/learn_daily/extract_picks.py --repo-root . --daily-dir data/bt_cache/v2 --store /tmp/lr/store --status-dir /tmp/lr/c0status \
+            --calendar-out /tmp/lr/calendar.csv --picks-out /tmp/lr/picks --plain-dir /tmp/lr/assets --date "$D" >/tmp/lr/ex.log 2>&1 || { tail -n 5 /tmp/lr/ex.log | cut -c1-200; exit 1; }
+          python kaggle/learn_daily/run_and_fetch.py --repo-root . --daily-dir data/bt_cache/v2 --calendar /tmp/lr/calendar.csv --picks-dir /tmp/lr/picks \
+            --store /tmp/lr/store --date "$D" --work /tmp/lr/work --dataset-id x/y --kernel-id x/y --destination /tmp/lr/store --timeout-minutes 30 --replay-days 60 --local-run >/tmp/lr/run.log 2>&1 && rc=0 || rc=$?
+          grep -vE "^\[계측\] (L 학습|저장)" /tmp/lr/run.log | tail -n 40 | cut -c1-300
+          exit $rc
+        env:
+          L5_ENABLED: "1"
+          L_PAST_RULES: "1"
+          L_SNAP_DIR: /tmp/lr/snap
+      - name: 새 결과가 기존과 같은 날·같은 버전인지 확인
+        run: python tools/l_rebuild.py collect --assets /tmp/lr/assets --new /tmp/lr/work/local_execution/output/store --snap /tmp/lr/snap --results /tmp/lr/work/local_execution/output/results --from "${{ inputs.from }}" --day "$(cat /tmp/lr/day)" --out /tmp/lr/out
+      - name: 기존 기록 백업·확인 뒤 바꾸기
+        if: inputs.apply == 'true'
+        run: python tools/l_rebuild.py swap --assets /tmp/lr/assets --out /tmp/lr/out --tag "learn-daily-store-backup-l-$(date -u +%Y%m%d%H%M)"
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+      - name: 임시 파일 삭제
+        if: always()
+        run: rm -rf /tmp/lr kstock/work
+      - name: 실행 기록 저장 (비공개 저장소에만)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        env:
+          STOCK_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python tools/save_run_log.py
