@@ -155,7 +155,8 @@ jobs:
           timeout 25m python -u -m tools.c0_port.d1 fetch --fs /tmp/fs
           gh api repos/suoarman-cpu/Stock/releases/tags/newmodel-store --paginate --jq '.assets[].name' > /tmp/d1names.txt
           V=$(sed -n 's/^D1_\(D[0-9]*\)\.tar\.gz$/\1/p' /tmp/d1names.txt | sort | tail -1)
-          if [ -n "$V" ]; then gh release download newmodel-store -R suoarman-cpu/Stock -p "D1_$V.tar.gz" -O /tmp/d1prev.tar.gz; tar -xzf /tmp/d1prev.tar.gz -C /tmp/d1daily/prev; rm -f /tmp/d1prev.tar.gz; fi
+          N="D1_$V"; if grep -qx "D12_$V.tar.gz" /tmp/d1names.txt; then N="D12_$V"; fi      # 12-29 는 D1.2 로 다시 뽑은 모델이 따로 있음
+          if [ -n "$V" ]; then gh release download newmodel-store -R suoarman-cpu/Stock -p "$N.tar.gz" -O /tmp/d1prev.tar.gz; tar -xzf /tmp/d1prev.tar.gz -C /tmp/d1daily/prev; rm -f /tmp/d1prev.tar.gz; fi
           if grep -qx d1_history.json /tmp/d1names.txt; then gh release download newmodel-store -R suoarman-cpu/Stock -p d1_history.json -O /tmp/d1_history.json; fi
           timeout 60m python -u -m tools.c0_port.d1 daily --out /tmp/d1daily/now --fs /tmp/fs --disc /tmp/disc --history /tmp/d1_history.json
         env:

@@ -1,5 +1,5 @@
 # 자동 생성: tools/make_runner.py (원본 Stock/.github/workflows/official_swap.yml) — 직접 고치지 말 것
-name: 12-24 공식 추천 D1 교체 (1회, 사용자 지시 2026-12-27)
+name: 12-29 공식 추천 D1.2 교체 (1회, 사용자 지시 2026-12-29)
 
 on:
   workflow_dispatch: {}
@@ -36,13 +36,6 @@ jobs:
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
       - name: 재무 점수 만들기
         run: python -u tools/chs_score.py score
-      - name: 추천 화면용 재무점수 (실패해도 계속)
-        continue-on-error: true
-        run: timeout 15m python -u tools/fin_score_daily.py
-        env:
-          KRX_ID: ${{ secrets.KRX_ID }}
-          KRX_PW: ${{ secrets.KRX_PW }}
-          DART_API_KEY: ${{ secrets.DART_API_KEY }}
       - name: 공시 목록
         run: python -u tools/disc_daily.py --out /tmp/disc
         env:
@@ -53,10 +46,11 @@ jobs:
           set -e
           rm -rf /tmp/d1daily /tmp/d1_history.json /tmp/fs; mkdir -p /tmp/d1daily
           timeout 25m python -u -m tools.c0_port.d1 fetch --fs /tmp/fs
+          gh release download newmodel-store -R suoarman-cpu/Stock -p d1_history.json -O /tmp/d1_history.json
           timeout 60m python -u -m tools.c0_port.d1 daily --out /tmp/d1daily/now --fs /tmp/fs --disc /tmp/disc --history /tmp/d1_history.json
-          if ! gh api repos/suoarman-cpu/Stock/releases/tags/newmodel-store --paginate --jq '.assets[].name' | grep -qx D1_D20261224.tar.gz; then
-            tar -czf /tmp/D1_D20261224.tar.gz -C /tmp/d1daily/now expect.txt record.json
-            gh release upload newmodel-store /tmp/D1_D20261224.tar.gz -R suoarman-cpu/Stock
+          if ! gh api repos/suoarman-cpu/Stock/releases/tags/newmodel-store --paginate --jq '.assets[].name' | grep -qx D12_D20261229.tar.gz; then
+            tar -czf /tmp/D12_D20261229.tar.gz -C /tmp/d1daily/now expect.txt record.json
+            gh release upload newmodel-store /tmp/D12_D20261229.tar.gz -R suoarman-cpu/Stock
             gh release upload newmodel-store /tmp/d1_history.json -R suoarman-cpu/Stock --clobber
           fi
         env:
@@ -65,15 +59,15 @@ jobs:
         run: |
           set -e
           rm -rf /tmp/orig; mkdir -p /tmp/orig
-          gh release download t3-daily -R suoarman-cpu/Stock -p status_20261224.json -D /tmp/orig
-          gh release download learn-daily-store -R suoarman-cpu/Stock -p picks_plain_20261224.json -D /tmp/orig
+          gh release download t3-daily -R suoarman-cpu/Stock -p status_20261229.json -D /tmp/orig
+          gh release download learn-daily-store -R suoarman-cpu/Stock -p picks_plain_20261229.json -D /tmp/orig
           ln -sfn .. kstock/work
           python3 -I tools/official_swap.py --orig /tmp/orig --models /tmp/d1daily --fs /tmp/fs --disc /tmp/disc
         env:
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
       - name: 임시 파일 삭제
         if: always()
-        run: rm -rf /tmp/orig /tmp/disc /tmp/d1daily /tmp/fs /tmp/d1_history.json /tmp/D1_D20261224.tar.gz /tmp/finscore.json kstock/work
+        run: rm -rf /tmp/orig /tmp/disc /tmp/d1daily /tmp/fs /tmp/d1_history.json /tmp/D12_D20261229.tar.gz kstock/work
       - name: 실행 기록 저장 (비공개 저장소에만)
         if: always()
         continue-on-error: true
