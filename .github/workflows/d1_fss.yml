@@ -1,0 +1,89 @@
+# 자동 생성: tools/make_runner.py (원본 Stock/.github/workflows/d1_fss.yml) — 직접 고치지 말 것
+name: D1 금감원 지표 시험 (탐색, 올리지 않음)
+
+on:
+  workflow_dispatch:
+    inputs:
+      only_check:
+        description: "true 면 자료 확인만"
+        default: "true"
+
+concurrency:
+  group: d1-fss
+  cancel-in-progress: false
+
+
+permissions:
+  contents: read
+
+defaults:
+
+  run:
+    shell: bash --noprofile --norc -c "bash --noprofile --norc -eo pipefail {0} >> /tmp/run.log 2>&1"
+
+jobs:
+
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: suoarman-cpu/Stock
+          token: ${{ secrets.STOCK_TOKEN }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -q -r requirements.txt && pip install -q pykrx scipy lightgbm cryptography
+      - name: 자료 확인 (하나라도 어긋나면 여기서 멈춤)
+        run: python -u -W ignore tools/fss_vars.py /tmp/fssv.pkl
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+      - name: 분기 자료를 다 받았는지 확인 (덜 받았으면 여기서 멈춤)
+        run: python -u tools/qttm_events.py /tmp/qfin.pkl check
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+      - name: 데이터 복원 (내려받기만)
+        if: inputs.only_check != 'true'
+        run: bash tools/cache_restore.sh
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+      - name: 재무 점수 만들기 (C0 와 같은 방식)
+        if: inputs.only_check != 'true'
+        run: python -u tools/chs_score.py score
+      - name: 분기 재무점수 표 만들기
+        if: inputs.only_check != 'true'
+        run: python -u -W ignore tools/qttm_events.py /tmp/qfin.pkl
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+      - name: 기억공간 여유 만들기
+        if: inputs.only_check != 'true'
+        run: sudo fallocate -l 10G /mnt/fss_swap && sudo chmod 600 /mnt/fss_swap && sudo mkswap /mnt/fss_swap && sudo swapon /mnt/fss_swap
+      - name: 진단 (출력은 비공개 기록에만 저장, 마지막에 한 번 결과 출력)
+        if: inputs.only_check != 'true'
+        run: |
+          set +e
+          timeout 325m python -u -m tools.c0_port.d1fss_eval /tmp/qfin.pkl /tmp/fssv.pkl 2>&1 | tee /tmp/dc.txt
+          RC=${PIPESTATUS[0]}
+          python3 tools/tg_notify.py "D1 금감원 지표 시험" "$([ $RC -eq 0 ] && echo success || echo failure)" "$([ $RC -eq 0 ] && echo '진단 완료 (결과는 비공개 기록)' || echo '실패 (비공개 기록 확인)')"
+          exit $RC
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      - name: 임시 파일 삭제
+        if: always()
+        run: rm -rf /tmp/dc.txt /tmp/qfin.pkl /tmp/fssv.pkl
+      - name: 실행 기록 저장 (비공개 저장소에만)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        env:
+          STOCK_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python tools/save_run_log.py
