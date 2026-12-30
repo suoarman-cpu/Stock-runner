@@ -7,6 +7,41 @@ on:
     types: [completed]
     branches: [main]
 
+  workflow_call:
+    inputs:
+      code_ref:
+        required: false
+        type: string
+        default: ""
+      dry_run_last_day:
+        required: false
+        type: string
+        default: ""
+      rebuild_from:
+        required: false
+        type: string
+        default: ""
+      rehearsal_upload:
+        required: false
+        type: string
+        default: ""
+      l5_enable:
+        required: false
+        type: string
+        default: ""
+      l5_backfill:
+        required: false
+        type: string
+        default: ""
+      l_fresh_v2:
+        required: false
+        type: string
+        default: ""
+      local_run:
+        required: false
+        type: string
+        default: ""
+
   workflow_dispatch:
     inputs:
       code_ref:

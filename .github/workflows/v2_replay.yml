@@ -1,0 +1,30 @@
+# 자동 생성: tools/make_runner.py (원본 Stock/.github/workflows/v2_replay.yml) — 직접 고치지 말 것
+name: V2 과거 60거래일 재계산 (성과 표용, 운영 저장소는 그대로)
+
+on:
+  workflow_run:
+    workflows: ["L 모델 성과 계산 (V2·V3, 숫자만)"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+
+permissions:
+  contents: read
+
+defaults:
+
+  run:
+    shell: bash --noprofile --norc -c "bash --noprofile --norc -eo pipefail {0} >> /tmp/run.log 2>&1"
+
+jobs:
+
+  replay:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    uses: ./.github/workflows/kaggle_learn_daily.yml
+    with:
+      dry_run_last_day: "true"
+      local_run: "true"
+      l5_enable: "0"
+      l_fresh_v2: "true"
+    secrets: inherit
