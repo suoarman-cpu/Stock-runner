@@ -41,6 +41,10 @@ on:
         required: false
         type: string
         default: ""
+      refetch_only:
+        required: false
+        type: string
+        default: ""
 
   workflow_dispatch:
     inputs:
@@ -74,6 +78,11 @@ on:
         default: ""
       local_run:
         description: "Kaggle 제출 없이 준비 입력 사본으로 러너에서 Notebook 학습 경로 실행"
+        required: false
+        default: ""
+
+      refetch_only:
+        description: "결과만 다시 받기: 다시 학습하지 않고 이미 끝난 Notebook 결과를 받는다(입력 SHA256 이 모두 같을 때만). 'true' 일 때만 동작"
         required: false
         default: ""
 
@@ -431,25 +440,36 @@ jobs:
           LOCAL_RUN: ${{ inputs.local_run || '' }}
           L5_BACKFILL: ${{ inputs.l5_backfill || '' }}
           L5_ENABLED: ${{ inputs.l5_enable || vars.L5_ENABLED || '1' }}
+          REFETCH_ONLY: ${{ inputs.refetch_only || '' }}
+          KAGGLE_FETCH_COMPARE: ${{ inputs.dry_run_last_day == 'true' && '1' || '' }}
         run: |
           LOCAL_ARGS=()
           if [ "$LOCAL_RUN" = "true" ]; then LOCAL_ARGS+=(--local-run); fi
-          python kaggle/learn_daily/run_and_fetch.py \
-            --repo-root . \
-            --daily-dir data/bt_cache/v2 \
-            --calendar /tmp/learn_calendar.csv \
-            --picks-dir /tmp/learn_picks \
-            --store /tmp/learn_store \
-            --date "$TARGET_DATE" \
-            --work /tmp/learn_work \
-            --dataset-id "${{ vars.KAGGLE_LEARN_DATASET_ID || 'suoarman/learn-daily-input' }}" \
-            --kernel-id "${{ vars.KAGGLE_LEARN_KERNEL_ID || 'suoarman/learn-daily-kernel' }}" \
-            --destination /tmp/learn_store \
-            --timeout-minutes 30 \
-            --replay-days 60 \
-            ${REBUILD:+--start "$REBUILD" --allow-backfill} \
-            "${LOCAL_ARGS[@]}" \
-            >/tmp/learn_result.log 2>&1 && rc=0 || rc=$?
+          if [ "$REFETCH_ONLY" = "true" ]; then LOCAL_ARGS+=(--refetch-only); fi
+          learn() {
+            python kaggle/learn_daily/run_and_fetch.py \
+              --repo-root . \
+              --daily-dir data/bt_cache/v2 \
+              --calendar /tmp/learn_calendar.csv \
+              --picks-dir /tmp/learn_picks \
+              --store /tmp/learn_store \
+              --date "$TARGET_DATE" \
+              --work /tmp/learn_work \
+              --dataset-id "${{ vars.KAGGLE_LEARN_DATASET_ID || 'suoarman/learn-daily-input' }}" \
+              --kernel-id "${{ vars.KAGGLE_LEARN_KERNEL_ID || 'suoarman/learn-daily-kernel' }}" \
+              --destination /tmp/learn_store \
+              --timeout-minutes 30 \
+              --replay-days 60 \
+              ${REBUILD:+--start "$REBUILD" --allow-backfill} \
+              "${LOCAL_ARGS[@]}" "$@" \
+              >/tmp/learn_result.log 2>&1 && rc=0 || rc=$?
+          }
+          learn
+          # 학습은 끝났고 결과 받기만 실패했으면(kernel_done) 다시 학습하지 않고 2분 뒤 결과만 한 번 더 받는다
+          if [ "$rc" -ne 0 ] && [ -f /tmp/learn_work/kernel_done ]; then
+            cat /tmp/learn_result.log; echo "결과 받기만 실패 — 2분 뒤 결과만 다시 받기"; sleep 120
+            learn --refetch-only
+          fi
           cat /tmp/learn_result.log      # 실패 종료 코드(D-04)여도 진단 출력은 남긴다
           exit $rc
 
