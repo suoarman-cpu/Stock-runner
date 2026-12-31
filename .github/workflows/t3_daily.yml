@@ -64,19 +64,20 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
       - name: 재무 백업 (실패 시 되돌리기용)
         run: mkdir -p /tmp/finbk && cp data/bt_cache/v2/fin_raw.pkl data/bt_cache/v2/fin_cov.pkl data/bt_cache/v2/fin_v2.pkl /tmp/finbk/
-      - name: 재무 받기 (시간이 다 되면 받은 만큼만 두고 다음에 이어받음 — 설계된 동작. 오류·180분 초과면 아래에서 되돌림)
+      - name: 재무 받기 (시간이 다 되면 받은 만큼만 두고 다음에 이어받음 — 설계된 동작. 최근 14일 정기보고서를 낸 종목만 다시 받고 전체는 토요일 작업이 받음. 오류·75분 초과면 아래에서 되돌림)
         id: fin
         continue-on-error: true
         run: |
           set +e
-          timeout 180m python -u tools/collect_v2.py
+          timeout 75m python -u tools/collect_v2.py
           rc=$?
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
           exit $rc
         env:
           STAGE: fin
           DAILY: "1"
-          FIN_BUDGET_MIN: "160"
+          FIN_BUDGET_MIN: "60"
+          FIN_INC: "1"
           FIN_REQ_CAP_SEC: "120"
           FIN_PROGRESS_RELEASE: "1"
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
@@ -329,6 +330,23 @@ jobs:
           GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      - name: 투자자별 수급(개인·수량 포함) 매일 받기 (실패해도 추천은 영향 없음, 마지막 3거래일은 확정값으로 다시 받음)
+        id: f2day
+        if: always()
+        continue-on-error: true
+        run: timeout 15m python -u tools/flows_days2.py
+        env:
+          F2_BACK: "20"
+          F2_MIN: "12"
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
+      - name: 실제 성적표 (비공개 저장, 개수만 출력, 추천에는 영향 없음)
+        if: always() && steps.f2day.outcome != 'skipped'
+        continue-on-error: true
+        run: bash tools/scorecard_run.sh
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
       - name: 임시 폴더 삭제
         if: always()
         run: rm -rf /tmp/t3out /tmp/existing.txt /tmp/picks_keep /tmp/fdaily /tmp/f_history.json /tmp/f_log.json /tmp/fnames.txt /tmp/fmsg.txt /tmp/F_D*.tar.gz /tmp/disc /tmp/f2daily /tmp/f2_history.json /tmp/f2names.txt /tmp/F2_D*.tar.gz /tmp/d1daily /tmp/d1_history.json /tmp/d1names.txt /tmp/fs /tmp/D1_D*.tar.gz kstock/work

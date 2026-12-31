@@ -1,0 +1,100 @@
+# 자동 생성: tools/make_runner.py (원본 Stock/.github/workflows/fin_full.yml) — 직접 고치지 말 것
+name: 재무 전체 다시 받기 (주말)
+
+on:
+  workflow_dispatch:
+    inputs:
+      test:
+        description: "1 이면 저장하지 않고 새 방식(낸 회사만)도 함께 시험"
+        default: "0"
+
+
+concurrency:          # 저장 자료(bt-cache)를 고치는 작업은 한 번에 하나씩
+  group: bt-cache
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+defaults:
+
+  run:
+    shell: bash --noprofile --norc -c "bash --noprofile --norc -eo pipefail {0} >> /tmp/run.log 2>&1"
+
+jobs:
+
+  full:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: suoarman-cpu/Stock
+          token: ${{ secrets.STOCK_TOKEN }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -q -r requirements.txt && pip install -q pykrx scipy lightgbm
+      - name: 데이터 복원
+        run: bash tools/cache_restore.sh
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+      - name: 받기 전 자료 보관
+        run: mkdir -p /tmp/finbk && cp data/bt_cache/v2/fin_raw.pkl data/bt_cache/v2/fin_cov.pkl data/bt_cache/v2/fin_v2.pkl /tmp/finbk/
+      - name: (시험) 낸 회사만 받기
+        if: inputs.test == '1'
+        run: |
+          timeout 75m python -u tools/collect_v2.py
+          mkdir -p /tmp/finInc && cp data/bt_cache/v2/fin_raw.pkl /tmp/finInc/ && cp /tmp/finbk/*.pkl data/bt_cache/v2/
+        env:
+          STAGE: fin
+          DAILY: "1"
+          FIN_BUDGET_MIN: "60"
+          FIN_REQ_CAP_SEC: "120"
+          FIN_INC: "1"
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+      - name: 전체 받기
+        run: timeout 200m python -u tools/collect_v2.py
+        env:
+          STAGE: fin
+          DAILY: "1"
+          FIN_BUDGET_MIN: "180"
+          FIN_REQ_CAP_SEC: "120"
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+      - name: 매일 받은 값과 전체 받은 값 대조 (개수만)
+        id: cmp
+        run: |
+          O=/tmp/finbk/fin_raw.pkl; [ -f /tmp/finInc/fin_raw.pkl ] && O=/tmp/finInc/fin_raw.pkl
+          python -u tools/fin_compare.py "$O" data/bt_cache/v2/fin_raw.pkl | tee /tmp/cmp.txt
+          echo "line=$(tail -1 /tmp/cmp.txt)" >> "$GITHUB_OUTPUT"
+      - name: 데이터 저장
+        if: inputs.test != '1'
+        run: bash tools/cache_save.sh
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+      - name: 운영 알림 (텔레그램, 개수만)
+        if: always() && inputs.test != '1'
+        run: python3 tools/tg_notify.py "재무 전체 다시 받기" "${{ job.status }}" "${{ steps.cmp.outputs.line }}"
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      - name: (시험) 실제 성적표 돌려보기 (저장 안 함)
+        if: inputs.test == '1'
+        run: SC_FROM=20261201 bash tools/scorecard_run.sh
+        env:
+          GH_TOKEN: ${{ secrets.STOCK_TOKEN }}
+      - name: 실행 기록 저장 (비공개 저장소에만)
+        if: always()
+        continue-on-error: true
+        shell: bash
+        env:
+          STOCK_TOKEN: ${{ secrets.STOCK_TOKEN }}
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python tools/save_run_log.py
